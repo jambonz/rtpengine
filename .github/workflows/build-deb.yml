@@ -67,7 +67,11 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${{ github.ref_name }}"
           else
-            VERSION=$(git describe --tags --always 2>/dev/null || echo "0.0.1")
+            # Not on a tag: take the version from the top changelog stanza and
+            # mark it as a pre-release snapshot. '~' sorts below the real
+            # release, so a later tagged build always upgrades over this one.
+            BASE=$(sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' debian/changelog)
+            VERSION="${BASE}~git$(git rev-parse --short HEAD)"
           fi
           # Debian package versions must start with a digit. Strip 'v'.
           VERSION=${VERSION#v}
