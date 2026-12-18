@@ -78,7 +78,7 @@ static void __init(void) {
 	flags.codec_set = str_case_value_ht_new();
 }
 static struct packet_stream *ps_new(struct call_media *m) {
-	struct packet_stream *ps = malloc(sizeof(*ps));
+	struct packet_stream *ps = memory_arena_alloc(struct packet_stream);
 	assert(ps != NULL);
 	memset(ps, 0, sizeof(*ps));
 	ps->endpoint.port = 12345;
@@ -97,7 +97,7 @@ static void __start(const char *file, int line) {
 	call.obj.magic = OBJ_MAGIC;
 #endif
 	obj_hold(&call);
-	call.tags = tags_ht_new();
+	call.tags = str_ml_ht_new();
 	call.callid = STR("test-call");
 	bencode_buffer_init(&call.buffer);
 	call_memory_arena_set(&call);
@@ -119,6 +119,7 @@ static void __start(const char *file, int line) {
 }
 
 #define transcode(codec) t_queue_push_tail(&flags.codec_transcode, sdup(#codec))
+#define transcode_s(s) t_queue_push_tail(&flags.codec_transcode, sdup(s))
 #define c_accept(codec) t_queue_push_tail(&flags.codec_accept, sdup(#codec))
 #define c_consume(codec) t_queue_push_tail(&flags.codec_consume, sdup(#codec))
 #define c_mask(codec) t_queue_push_tail(&flags.codec_mask, sdup(#codec))
@@ -383,11 +384,10 @@ static void __packet_seq_ts(const char *file, int line, struct call_media *media
 static void end(void) {
 	g_hash_table_destroy(rtp_ts_ht);
 	g_hash_table_destroy(rtp_seq_ht);
-	t_queue_clear_full(&media_A->streams, (void (*)(struct packet_stream *)) free);
-	t_queue_clear_full(&media_B->streams, (void (*)(struct packet_stream *)) free);
+	t_queue_clear(&media_A->streams);
+	t_queue_clear(&media_B->streams);
 	call_media_free(&media_A);
 	call_media_free(&media_B);
-	bencode_buffer_free(&call.buffer);
 	t_hash_table_destroy(call.tags);
 	t_queue_clear(&call.medias);
 	if (ml_A)
@@ -395,6 +395,7 @@ static void end(void) {
 	if (ml_B)
 		__monologue_free(ml_B);
 	__cleanup();
+	bencode_buffer_free(&call.buffer);
 	call_memory_arena_release();
 	printf("\n");
 }
@@ -619,6 +620,49 @@ int main(void) {
 			packet_seq_nf(B, 0, PCMU_payload, 160, 1, 96, AMR_WB_payload_noe);
 			packet_seq(A, 96, AMR_WB_payload_noe, 0, 0, -1, ""); // nothing due to resampling/decoding buffer
 			packet_seq_nf(A, 96, AMR_WB_payload_noe, 320, 1, 0, PCMU_payload);
+			end();
+
+			// forward AMR-WB, answer without fmtp (missing = defaults = octet-align=0)
+			// offer has octet-align=0, answer omits fmtp -> should match
+			start();
+			sdp_pt(0, PCMU, 8000);
+			transcode_s("AMR-WB/16000/1///octet-align=0");
+			offer();
+			expect(A, "0/PCMU/8000");
+			expect(B, "0/PCMU/8000 96/AMR-WB/16000/octet-align=0");
+			sdp_pt(96, AMR-WB, 16000); // answer without fmtp
+			answer();
+			expect(A, "0/PCMU/8000");
+			expect(B, "96/AMR-WB/16000");
+			end();
+
+			// forward AMR-WB, answer without fmtp but offer has octet-align=1
+			// these are incompatible
+			start();
+			sdp_pt(0, PCMU, 8000);
+			transcode(AMR-WB);
+			offer();
+			expect(A, "0/PCMU/8000");
+			expect(B, "0/PCMU/8000 96/AMR-WB/16000/octet-align=1;mode-change-capability=2");
+			sdp_pt(0, PCMU, 8000);
+			sdp_pt(96, AMR-WB, 16000); // answer with PCMU + AMR-WB (no fmtp implies octet-align=0)
+			answer();
+			// AMR-WB should be rejected as incompatible (octet-align=0 != octet-align=1), only PCMU remains
+			expect(A, "0/PCMU/8000");
+			expect(B, "0/PCMU/8000");
+			end();
+
+			// forward AMR-WB, answer with matching octet-align=1
+			start();
+			sdp_pt(0, PCMU, 8000);
+			transcode(AMR-WB);
+			offer();
+			expect(A, "0/PCMU/8000");
+			expect(B, "0/PCMU/8000 96/AMR-WB/16000/octet-align=1;mode-change-capability=2");
+			sdp_pt_fmt(96, AMR-WB, 16000, "octet-align=1");
+			answer();
+			expect(A, "0/PCMU/8000");
+			expect(B, "96/AMR-WB/16000/octet-align=1");
 			end();
 		}
 	}

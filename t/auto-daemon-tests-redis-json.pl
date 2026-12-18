@@ -147,7 +147,7 @@ $json_exp = {
 		 'format_str' => '0 8',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880135180',
+		 'media_flags' => '274878038028',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -297,10 +297,10 @@ $json_exp = {
 		   '3'
 		 ],
   'media-subscriptions-0' => [
-			 '1/1/0/0'
+			 '1/1/0/0/0'
 		       ],
   'media-subscriptions-1' => [
-			 '0/1/0/0'
+			 '0/1/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -402,7 +402,7 @@ $json_exp = {
 		 'format_str' => '8',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880200716',
+		 'media_flags' => '274878103564',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -550,10 +550,10 @@ $json_exp = {
 		   '3'
 		 ],
   'media-subscriptions-0' => [
-			 '1/1/0/0'
+			 '1/1/0/0/0'
 		       ],
   'media-subscriptions-1' => [
-			 '0/1/0/0'
+			 '0/1/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -662,7 +662,7 @@ $json_exp = {
 		 'format_str' => '0 8',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880135180',
+		 'media_flags' => '274878038028',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -812,10 +812,10 @@ $json_exp = {
 		   '3'
 		 ],
   'media-subscriptions-0' => [
-			 '1/1/0/0'
+			 '1/1/0/0/0'
 		       ],
   'media-subscriptions-1' => [
-			 '0/1/0/0'
+			 '0/1/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -918,7 +918,7 @@ $json_exp = {
 		 'format_str' => '0 8',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880200716',
+		 'media_flags' => '274878103564',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -1068,10 +1068,10 @@ $json_exp = {
 		   '3'
 		 ],
   'media-subscriptions-0' => [
-			 '1/1/0/0'
+			 '1/1/0/0/0'
 		       ],
   'media-subscriptions-1' => [
-			 '0/1/0/0'
+			 '0/1/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -1206,7 +1206,7 @@ $json_exp = {
                          'format_str' => '0 8',
                          'index' => '1',
                          'logical_intf' => 'foo',
-                         'media_flags' => '274880200716',
+                         'media_flags' => '274878103564',
                          'protocol' => 'RTP/AVP',
                          'ptime' => '0',
                          'tag' => '1',
@@ -1228,7 +1228,7 @@ $json_exp = {
                          'format_str' => '0 8',
                          'index' => '1',
                          'logical_intf' => 'foo',
-                         'media_flags' => '274880004100',
+                         'media_flags' => '274877906948',
                          'protocol' => 'RTP/AVP',
                          'ptime' => '0',
                          'tag' => '2',
@@ -1239,7 +1239,7 @@ $json_exp = {
                          'format_str' => '0 8',
                          'index' => '2',
                          'logical_intf' => 'foo',
-                         'media_flags' => '274880004100',
+                         'media_flags' => '274877906948',
                          'protocol' => 'RTP/AVP',
                          'ptime' => '0',
                          'tag' => '2',
@@ -1503,13 +1503,13 @@ $json_exp = {
                            '7'
                          ],
           'media-subscriptions-0' => [
-                                 '1/1/0/0'
+                                 '1/1/0/0/0'
                                ],
           'media-subscriptions-1' => [
-                                 '0/1/0/0'
+                                 '0/1/0/0/0'
                                ],
           'media-subscriptions-2' => [
-                                 '0/0/0/0'
+                                 '0/0/0/0/0'
                                ],
           'tag-0' => {
                        'block_dtmf' => '0',
@@ -1561,12 +1561,12 @@ a=rtcp:PORT
 SDP
 
 
-$json_exp->{'media-1'}{media_flags} = '274880200716';
+$json_exp->{'media-1'}{media_flags} = '274878103564';
 $json_exp->{'media-0'}{media_flags} = '274877972492';
 $json_exp->{'media-2'}{format_str} = '8';
-$json_exp->{'media-2'}{media_flags} = '274880069636';
+$json_exp->{'media-2'}{media_flags} = '274877972484';
 $json_exp->{'media-3'}{format_str} = '8';
-$json_exp->{'media-3'}{media_flags} = '274880069636';
+$json_exp->{'media-3'}{media_flags} = '274877972484';
 $json_exp->{'payload_types-2'}[0] = '8/PCMA/8000//0/20//';
 $#{$json_exp->{'payload_types-2'}} = 0;
 $json_exp->{'payload_types-3'}[0] = '8/PCMA/8000//0/20//';
@@ -1814,7 +1814,7 @@ $json_exp = {
 		 'format_str' => '0 8 9',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880004100',
+		 'media_flags' => '274877906948',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -1948,7 +1948,7 @@ $json_exp = {
 		 ],
   'media-subscriptions-0' => [],
   'media-subscriptions-1' => [
-			 '0/0/0/0'
+			 '0/0/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -2050,7 +2050,7 @@ $json_exp = {
 		 'format_str' => '0',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880069636',
+		 'media_flags' => '274877972484',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -2184,7 +2184,7 @@ $json_exp = {
 		 ],
   'media-subscriptions-0' => [],
   'media-subscriptions-1' => [
-			 '0/0/0/0'
+			 '0/0/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -2300,7 +2300,7 @@ $json_exp = {
 		 'format_str' => '0',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880069636',
+		 'media_flags' => '274877972484',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '1',
@@ -2311,7 +2311,7 @@ $json_exp = {
 		 'format_str' => '0 8 9',
 		 'index' => '1',
 		 'logical_intf' => 'foo',
-		 'media_flags' => '274880004100',
+		 'media_flags' => '274877906948',
 		 'protocol' => 'RTP/AVP',
 		 'ptime' => '0',
 		 'tag' => '2',
@@ -2508,10 +2508,10 @@ $json_exp = {
 		 ],
   'media-subscriptions-0' => [],
   'media-subscriptions-1' => [
-			 '0/0/0/0'
+			 '0/0/0/0/0'
 		       ],
   'media-subscriptions-2' => [
-			 '0/0/0/0'
+			 '0/0/0/0/0'
 		       ],
   'tag-0' => {
 	       'block_dtmf' => '0',
@@ -2556,7 +2556,7 @@ a=rtcp:PORT
 SDP
 
 $json_exp->{'media-2'}{format_str} = '0';
-$json_exp->{'media-2'}{media_flags} = '274880069636';
+$json_exp->{'media-2'}{media_flags} = '274877972484';
 $json_exp->{'stream-1'}{ps_flags}  = '1179649';
 $json_exp->{'stream-4'}{advertised_endpoint} = '198.51.100.14:6046';
 $json_exp->{'stream-4'}{endpoint}  = '198.51.100.14:6046';

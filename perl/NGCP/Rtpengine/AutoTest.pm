@@ -23,9 +23,10 @@ our $port;
 BEGIN {
 	require Exporter;
 	@ISA = qw(Exporter);
-	our @EXPORT = qw(autotest_start new_call new_call_nc offer answer ft tt cid snd srtp_snd rtp rcv srtp_rcv rcv_no rcv_maybe
+	our @EXPORT = qw(autotest_start new_call new_call_nc offer answer ft tt cid snd snd_no srtp_snd rtp rcv srtp_rcv rcv_no rcv_maybe
 		srtp_dec escape rtpm rtpmre reverse_tags new_ft new_tt crlf sdp_split rtpe_req offer_answer
-		autotest_init subscribe_request subscribe_answer publish use_json rtpe_raw_req);
+		autotest_init subscribe_request subscribe_answer publish create create_answer
+		use_json rtpe_raw_req srtcp_rcv);
 };
 
 
@@ -202,14 +203,29 @@ sub subscribe_request {
 sub subscribe_answer {
 	my ($name, $req, $sdp) = @_;
 	$req->{sdp} = $sdp;
-	my $resp = rtpe_req('subscribe answer', $name, $req);
+	return rtpe_req('subscribe answer', $name, $req);
 }
 sub publish {
 	return offer_answer('publish', @_);
 }
+sub create {
+	my ($name, $req, $sdp_exp) = @_;
+	my $resp = rtpe_req('create', $name, $req);
+	my @matches = sdp_match('create', $name, $resp->{sdp}, $sdp_exp);
+	return ($resp->{'call-id'}, $resp->{'from-tag'}, @matches);
+}
+sub create_answer {
+	my ($name, $req, $sdp) = @_;
+	$req->{sdp} = $sdp;
+	return rtpe_req('create answer', $name, $req);
+}
 sub snd {
 	my ($sock, $dest, $packet, $addr) = @_;
 	$sock->send($packet, 0, pack_sockaddr_in($dest, inet_aton($addr // '203.0.113.1'))) or die;
+}
+sub snd_no {
+	my ($sock, $dest, $packet, $addr) = @_;
+	ok(!$sock->send($packet, 0, pack_sockaddr_in($dest, inet_aton($addr // '203.0.113.1'))), "send to closed port fails");
 }
 sub srtp_snd {
 	my ($sock, $dest, $packet, $srtp_ctx, $addr) = @_;
@@ -224,7 +240,7 @@ sub srtp_snd {
 }
 sub exts {
 	my ($exts) = @_;
-	$exts && @$exts or return '';
+	return '' unless $exts && @$exts;
 	my $e = '';
 	my $h;
 	# long format needed if IDs 16+ are used, or if the length is more than 16, or if
@@ -319,7 +335,11 @@ sub rcv_maybe {
 }
 sub srtp_rcv {
 	my ($sock, $port, $match, $srtp_ctx) = @_;
-	return rcv($sock, $port, $match, \&srtp_dec, $srtp_ctx);
+	return rcv($sock, $port, $match, \&srtp_dec, $srtp_ctx, caller);
+}
+sub srtcp_rcv {
+	my ($sock, $port, $match, $srtcp_ctx) = @_;
+	return rcv($sock, $port, $match, \&srtcp_dec, $srtcp_ctx, caller);
 }
 sub srtp_dec {
 	my ($hdr_mark, $pt, $seq, $ts, $ssrc, $payload, $pack, $srtp_ctx) = @_;
@@ -330,6 +350,16 @@ sub srtp_dec {
 	my ($dec, $out_roc, $tag, $hmac) = NGCP::Rtpclient::SRTP::decrypt_rtp(@$srtp_ctx{qw(cs skey ssalt sauth roc)}, $pack);
 	$srtp_ctx->{roc} = $out_roc;
 	is $tag, substr($hmac, 0, length($tag)), 'SRTP auth tag matches';
+	return $dec;
+}
+sub srtcp_dec {
+	my ($hdr_mark, $pt, $seq, $ts, $ssrc, $payload, $pack, $srtp_ctx) = @_;
+	if (!$srtp_ctx->{c_skey}) {
+		my ($key, $salt) = NGCP::Rtpclient::SRTP::decode_inline_base64($srtp_ctx->{key}, $srtp_ctx->{cs});
+		@$srtp_ctx{qw(c_skey c_sauth c_ssalt)} = NGCP::Rtpclient::SRTP::gen_rtcp_session_keys($key, $salt);
+	}
+	my ($dec, $idx, $tag, $hmac) = NGCP::Rtpclient::SRTP::decrypt_rtcp(@$srtp_ctx{qw(cs c_skey c_ssalt c_sauth)}, $pack);
+	is $tag, substr($hmac, 0, length($tag)), 'SRTCP auth tag matches';
 	return $dec;
 }
 sub escape {

@@ -47,7 +47,9 @@ const char *ng_command_strings[OP_COUNT] = {
 	"block silence media", "unblock silence media",
 	"publish", "subscribe request",
 	"subscribe answer", "unsubscribe",
-	"connect", "cli", "transform"
+	"inject start", "inject stop",
+	"connect", "cli", "transform",
+	"create", "create answer",
 };
 const char *ng_command_strings_esc[OP_COUNT] = {
 	"ping", "offer", "answer", "delete", "query", "list",
@@ -58,7 +60,9 @@ const char *ng_command_strings_esc[OP_COUNT] = {
 	"block_silence_media", "unblock_silence_media",
 	"publish", "subscribe_request",
 	"subscribe_answer", "unsubscribe",
-	"connect", "cli", "transform"
+	"inject_start", "inject_stop",
+	"connect", "cli", "transform",
+	"create", "create_answer",
 };
 const char *ng_command_strings_short[OP_COUNT] = {
 	"Ping", "Offer", "Answer", "Delete", "Query", "List",
@@ -68,7 +72,9 @@ const char *ng_command_strings_short[OP_COUNT] = {
 	"PlayDTMF", "Stats", "SlnMedia", "UnslnMedia",
 	"BlkSlnMedia", "UnblkSlnMedia",
 	"Pub", "SubReq", "SubAns", "Unsub",
-	"Conn", "CLI", "Trnsfm"
+	"InjStart", "InjStop",
+	"Conn", "CLI", "Trnsfm",
+	"Create", "CrtAnsw",
 };
 
 typedef struct ng_ctx {
@@ -127,7 +133,7 @@ static void bencode_list_iter(const ng_parser_t *parser, bencode_item_t *list,
 	str s;
 	unsigned int idx = 0;
 	for (bencode_item_t *it = list->child; it; it = it->sibling) {
-		if (bencode_get_str(it, &s))
+		if (bencode_get_str(it, &s) && str_callback)
 			str_callback(&s, idx, arg);
 		else if (item_callback)
 			item_callback(parser, it, arg);
@@ -625,8 +631,8 @@ static void bencode_pretty_print(bencode_item_t *el, GString *s) {
 	}
 }
 
-struct control_ng_stats* get_control_ng_stats(const sockaddr_t *addr) {
-	struct control_ng_stats* cur;
+struct control_ng_stats *get_control_ng_stats(const sockaddr_t *addr) {
+	struct control_ng_stats *cur;
 
 	mutex_lock(&rtpe_cngs_lock);
 	cur = g_hash_table_lookup(rtpe_cngs_hash, addr);
@@ -666,7 +672,8 @@ ng_buffer *ng_buffer_new(struct obj *ref) {
 	return ngbuf;
 }
 
-static void control_ng_process_payload(ng_ctx *hctx, str *reply, str *data, const endpoint_t *sin, char *addr, struct obj *ref,
+static void control_ng_process_payload(ng_ctx *hctx, str *reply, str *data, const endpoint_t *sin,
+		char *addr, struct obj *ref,
 		struct ng_buffer **ngbufp)
 {
 	str cmd = STR_NULL, callid;
@@ -844,6 +851,14 @@ static void control_ng_process_payload(ng_ctx *hctx, str *reply, str *data, cons
 			command_ctx.opmode = OP_UNSUBSCRIBE;
 			errstr = call_unsubscribe_ng(&command_ctx);
 			break;
+		case CSH_LOOKUP("inject start"):
+			command_ctx.opmode = OP_INJECT_START;
+			errstr = call_inject_start_ng(&command_ctx);
+			break;
+		case CSH_LOOKUP("inject stop"):
+			command_ctx.opmode = OP_INJECT_STOP;
+			errstr = call_inject_stop_ng(&command_ctx);
+			break;
 		case CSH_LOOKUP("connect"):
 			command_ctx.opmode = OP_CONNECT;
 			errstr = call_connect_ng(&command_ctx);
@@ -856,6 +871,14 @@ static void control_ng_process_payload(ng_ctx *hctx, str *reply, str *data, cons
 		case CSH_LOOKUP("transform"):
 			command_ctx.opmode = OP_TRANSFORM;
 			errstr = call_transform_ng(&command_ctx);
+			break;
+		case CSH_LOOKUP("create"):
+			command_ctx.opmode = OP_CREATE;
+			errstr = call_create_ng(&command_ctx);
+			break;
+		case CSH_LOOKUP("create answer"):
+			command_ctx.opmode = OP_CREATE_ANSWER;
+			errstr = call_create_answer_ng(&command_ctx);
 			break;
 		default:
 			errstr = "Unrecognized command";
@@ -931,6 +954,10 @@ int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const sockad
 		void (*cb)(str *, str *, const endpoint_t *, const sockaddr_t *, void *),
 		void *p1, struct obj *ref)
 {
+	// catches callbacks firing on already-closed sockets
+	if (!sin->address.family)
+		return -1;
+
 	str data;
 	str_chr_str(&data, buf, ' ');
 	if (!data.s || data.s == buf->s) {
@@ -971,8 +998,7 @@ int control_ng_process(str *buf, const endpoint_t *sin, char *addr, const sockad
 			.cookie = cookie,
 			.command = -1};
 
-	control_ng_process_payload(trace_ng ? &hctx : NULL,
-								&reply, &data, sin, addr, ref, &ngbuf);
+	control_ng_process_payload(trace_ng ? &hctx : NULL, &reply, &data, sin, addr, ref, &ngbuf);
 
 	cb(&cookie, &reply, sin, local, p1);
 	cache_entry ce = {.reply = reply, .command = hctx.command, .callid = hctx.callid};
@@ -998,6 +1024,11 @@ INLINE void control_ng_send_generic(str *cookie, str *body, const endpoint_t *si
 		void *p1)
 {
 	socket_t *ul = p1;
+
+	// requires that either `ul` is static/read-only, thread-local, or locked by whoever owns it
+	if (ul->fd == -1)
+		return;
+
 	struct iovec iov[3];
 	unsigned int iovlen;
 
@@ -1088,7 +1119,11 @@ static void control_stream_readable(struct streambuf_stream *s) {
 	ilog(LOG_DEBUG, "Got %zu bytes from %s", s->inbuf->buf->len, s->addr);
 	while ((data = chunk_message(s->inbuf))) {
 		ilog(LOG_DEBUG, "Got control ng message from %s", s->addr);
-		control_ng_process(data, &s->sock.remote, s->addr, NULL, control_ng_send, &s->sock, s->parent);
+		{
+			LOCK(&s->lock);
+			control_ng_process(data, &s->sock.remote, s->addr, NULL,
+					control_ng_send, &s->sock, s->parent);
+		}
 		free(data);
 	}
 
@@ -1099,35 +1134,31 @@ static void control_stream_readable(struct streambuf_stream *s) {
 
 	return;
 
-	close:
+close:
 	streambuf_stream_close(s);
 }
 
 void control_ng_free(struct control_ng *c) {
-	// XXX this should go elsewhere
-	if (rtpe_cngs_hash) {
-		GList *ll = g_hash_table_get_values(rtpe_cngs_hash);
-		for (GList *l = ll; l; l = l->next) {
-			struct control_ng_stats *s = l->data;
-			g_free(s);
-		}
-		g_list_free(ll);
-		g_hash_table_destroy(rtpe_cngs_hash);
-		rtpe_cngs_hash = NULL;
+	if (c->udp_listener.fd != -1) {
+		rtpe_poller_del_item(rtpe_control_poller, c->udp_listener.fd);
+		reset_socket(&c->udp_listener);
 	}
-	rtpe_poller_del_item(rtpe_control_poller, c->udp_listener.fd);
-	reset_socket(&c->udp_listener);
 	streambuf_listener_shutdown(&c->tcp_listener);
-	if (tcp_connections_hash)
-		g_hash_table_destroy(tcp_connections_hash);
 }
 
-struct control_ng *control_ng_new(const endpoint_t *ep) {
-	struct control_ng *c;
 
-	c = obj_alloc0(struct control_ng, control_ng_free);
+static struct control_ng *control_ng_alloc(void) {
+	__auto_type c = obj_alloc0(struct control_ng, control_ng_free);
 
 	c->udp_listener.fd = -1;
+	c->tcp_listener.listener.fd = -1;
+
+	return c;
+}
+
+
+struct control_ng *control_ng_new(const endpoint_t *ep) {
+	struct control_ng *c = control_ng_alloc();
 
 	if (udp_listener_init(&c->udp_listener, ep, control_ng_incoming, &c->obj))
 		goto fail2;
@@ -1144,19 +1175,15 @@ fail2:
 }
 
 struct control_ng *control_ng_tcp_new(const endpoint_t *ep) {
-	struct control_ng *ctrl_ng = obj_alloc0(struct control_ng, NULL);
-	ctrl_ng->udp_listener.fd = -1;
+	struct control_ng *ctrl_ng = control_ng_alloc();
 
-	if (streambuf_listener_init(&ctrl_ng->tcp_listener, ep,
-								control_incoming, control_stream_readable,
-								control_closed,
-								&ctrl_ng->obj)) {
+	if (streambuf_listener_init(&ctrl_ng->tcp_listener, ep, control_incoming,
+				control_stream_readable, control_closed, &ctrl_ng->obj))
+	{
 		ilog(LOG_ERR, "Failed to open TCP control port: %s", strerror(errno));
 		goto fail;
 	}
 
-	tcp_connections_hash = g_hash_table_new(g_str_hash, g_str_equal);
-	mutex_init(&tcp_connections_lock);
 	return ctrl_ng;
 
 fail:
@@ -1166,6 +1193,12 @@ fail:
 
 static void notify_tcp_client(gpointer key, gpointer value, gpointer user_data) {
 	struct streambuf_stream *s = (struct streambuf_stream *)value;
+
+	LOCK(&s->lock);
+
+	if (s->sock.fd == -1)
+		return;
+
 	str *to_send = (str *)user_data;
 	char cookie_buf[17];
 	str cookie = STR_CONST(cookie_buf);
@@ -1184,7 +1217,21 @@ void control_ng_init(void) {
 	mutex_init(&rtpe_cngs_lock);
 	rtpe_cngs_hash = g_hash_table_new(sockaddr_t_hash, sockaddr_t_eq);
 	cookie_cache_init(&ng_cookie_cache);
+	tcp_connections_hash = g_hash_table_new(g_str_hash, g_str_equal);
+	mutex_init(&tcp_connections_lock);
 }
+
 void control_ng_cleanup(void) {
 	cookie_cache_cleanup(&ng_cookie_cache);
+	if (rtpe_cngs_hash) {
+		GList *ll = g_hash_table_get_values(rtpe_cngs_hash);
+		for (GList *l = ll; l; l = l->next) {
+			struct control_ng_stats *s = l->data;
+			g_free(s);
+		}
+		g_list_free(ll);
+		g_hash_table_destroy(rtpe_cngs_hash);
+	}
+	if (tcp_connections_hash)
+		g_hash_table_destroy(tcp_connections_hash);
 }

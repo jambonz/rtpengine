@@ -750,7 +750,7 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
 - __\-\-homer-enable-ng__
 
     Enables sending control NG packages to a Homer capturing software. The
-    capturing agent part is not officialy supported OOTB, but it can be
+    capturing agent part is not officially supported OOTB, but it can be
     achieved with Kamailio by using the config. For this feature to work one
     has to set at least the homer parameter.
 
@@ -1067,6 +1067,13 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
     implementation-defined default will be used. Set this to 1024 (one
     megabyte) or larger if you experience high WS activity, to improve
     performance and prevent possible protocol hiccups.
+
+- __\-\-http-idle-timeout=__*INT*
+
+    Seconds to allow idle HTTP/HTTPS keepalive connections before the server
+    closes them. If zero (the default), the libwebsockets default is used
+    (5 seconds for HTTP/1.1). Set to a positive value (e.g. 60) to align with
+    load balancer idle timeouts or to keep connections open longer.
 
 - __\-\-software-id=__*STRING*
 
@@ -1566,6 +1573,25 @@ call to inject-DTMF won't be sent to __\-\-dtmf-log-dest=__ or __\-\-listen-tcp-
 
     Enable measuring RTP metrics even for plain RTP passthrough scenarios. Without
     that option, RTP metrics are measured only in transcoding scenarios.
+
+- __\-\ssrc-reporting=full__\|__inline__\|__global__\|__none__
+
+    Controls the format the SSRC statistics (primarily relevant for MOS and
+    other RTP metrics) in the responses to __delete__ and __query__ messages.
+
+    The __inline__ format puts the statistics of media sources relevant to a
+    media stream within the reporting section that belongs to that media
+    stream.
+
+    The __global__ format only lists the numeric SSRC identifiers relevant to a
+    media stream within its own section, and puts the actual statistics in a
+    global section, indexed by the SSRC identifiers.
+
+    The __full__ format combines both of the above, resulting in a duplication
+    of all statistics and therefore a significant increase in message size.
+
+    The current default is __full__ as this is the legacy format, and is
+    required by some controlling agents.
 
 - __\-\-rtcp-interval=__*INT*
 

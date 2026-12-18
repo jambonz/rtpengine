@@ -970,8 +970,6 @@ bool codec_parse_fmtp(codec_def_t *def, struct rtp_codec_format *fmtp, const str
 		return false;
 	if (!def->format_parse)
 		return true;
-	if (!fmtp_string)
-		return true;
 	if (!fmtp) {
 		ZERO(fmtp_store);
 		fmtp = &fmtp_store;
@@ -981,6 +979,8 @@ bool codec_parse_fmtp(codec_def_t *def, struct rtp_codec_format *fmtp, const str
 			*copy = fmtp->parsed;
 		return true;
 	}
+	// Call format_parse even without fmtp_string so that codecs can populate defaults and set
+	// fmtp_parsed = true (e.g. AMR with RFC 4867 defaults).
 	bool ret = def->format_parse(fmtp, fmtp_string);
 	if (ret) {
 		fmtp->fmtp_parsed = true;
@@ -1765,7 +1765,9 @@ out:
 	ps->seq = (packet->seq + 1) & 0xffff;
 
 	unsigned int ext_seq = ps->roc << 16 | packet->seq;
-	while (ext_seq < ps->ext_seq) {
+	// a lower seq is a rollover only if it is far behind (forward wrap-around),
+	// not when a late or replayed packet is emitted
+	while (ext_seq < ps->ext_seq && ps->ext_seq - ext_seq >= 0x8000) {
 		ps->roc++;
 		ext_seq += 0x10000;
 	}
@@ -2320,9 +2322,10 @@ static void libopus_decoder_close(decoder_t *dec) {
 	opus_decoder_destroy(dec->opus);
 }
 static int libopus_decoder_input(decoder_t *dec, const str *data, GQueue *out) {
-	// get frame with buffer large enough for the max
+	// get frame with buffer large enough for the max: an Opus packet can
+	// carry up to 120 ms of audio, at whatever rate the decoder runs at
 	AVFrame *frame = av_frame_alloc();
-	frame->nb_samples = 960;
+	frame->nb_samples = dec->in_format.clockrate * 120 / 1000;
 	frame->format = AV_SAMPLE_FMT_S16;
 	frame->sample_rate = dec->in_format.clockrate;
 	DEF_CH_LAYOUT(&frame->CH_LAYOUT, dec->in_format.channels);
@@ -2359,18 +2362,18 @@ static void libopus_set_enc_opts(str *key, str *val, void *p) {
 			opts->complexity = str_to_i(val, -1);
 			break;
 		case CSH_LOOKUP("application"):
-			switch (__csh_lookup(val)) {
-				case CSH_LOOKUP("VOIP"):
-				case CSH_LOOKUP("VoIP"):
-				case CSH_LOOKUP("voip"):
+			switch (__csh_lookup_n(1, val)) {
+				case CSH_LOOKUP_N(1, "VOIP"):
+				case CSH_LOOKUP_N(1, "VoIP"):
+				case CSH_LOOKUP_N(1, "voip"):
 					opts->application = OPUS_APPLICATION_VOIP;
 					break;
-				case CSH_LOOKUP("audio"):
+				case CSH_LOOKUP_N(1, "audio"):
 					opts->application = OPUS_APPLICATION_AUDIO;
 					break;
-				case CSH_LOOKUP("low-delay"):
-				case CSH_LOOKUP("low delay"):
-				case CSH_LOOKUP("lowdelay"):
+				case CSH_LOOKUP_N(1, "low-delay"):
+				case CSH_LOOKUP_N(1, "low delay"):
+				case CSH_LOOKUP_N(1, "lowdelay"):
 					opts->application = OPUS_APPLICATION_RESTRICTED_LOWDELAY;
 					break;
 				default:
@@ -2669,6 +2672,8 @@ static void opus_format_answer(struct rtp_payload_type *p, const struct rtp_payl
 
 
 static bool ilbc_format_parse(struct rtp_codec_format *f, const str *fmtp) {
+	if (!fmtp || !fmtp->len)
+		return false;
 	switch (__csh_lookup(fmtp)) {
 		case CSH_LOOKUP("mode=20"):
 			f->parsed.ilbc.mode = 20;
@@ -2910,7 +2915,11 @@ static void amr_parse_format_cb(str *key, str *token, void *data) {
 	}
 }
 static bool amr_format_parse(struct rtp_codec_format *f, const str *fmtp) {
-	codeclib_key_value_parse(fmtp, true, amr_parse_format_cb, f);
+	// Per RFC 4867 section 8.1, missing fmtp parameters use defaults (bandwidth-efficient mode, no
+	// CRC, no robust-sorting, no interleaving). Parse whatever is present. Absent fields keep their
+	// defaults.
+	if (fmtp && fmtp->len)
+		codeclib_key_value_parse(fmtp, true, amr_parse_format_cb, f);
 	return true;
 }
 static void amr_set_encdec_options(codec_options_t *opts, codec_def_t *def) {
@@ -3504,7 +3513,12 @@ static int bcg729_decoder_input(decoder_t *dec, const str *data, GQueue *out) {
 	str input = *data;
 	uint64_t pts = dec->pts;
 
-	while (input.len >= 2) {
+	// RFC 3551 4.5.6: zero or more 10-byte frames, optionally followed by one 2-byte
+	// Annex B SID frame, always last. A 2-byte remainder is decoded as a SID frame even
+	// if annexb=no was negotiated (some senders ignore it), so bcg729 reads only those
+	// 2 bytes. Any other remainder is malformed and dropped: bcg729 does not check the
+	// length and would read past the payload (CVE-2026-71980).
+	while (input.len >= 10 || input.len == 2) {
 		int frame_len = input.len >= 10 ? 10 : 2;
 		str inp_frame = input;
 		inp_frame.len = frame_len;
@@ -3521,12 +3535,16 @@ static int bcg729_decoder_input(decoder_t *dec, const str *data, GQueue *out) {
 
 		pts += frame->nb_samples;
 
-		// XXX handle lost packets and comfort noise
-		bcg729Decoder(dec->bcg729, (void *) inp_frame.s, inp_frame.len, 0, 0, 0,
+		// XXX handle lost packets
+		bcg729Decoder(dec->bcg729, (void *) inp_frame.s, inp_frame.len, 0, frame_len == 2, 0,
 				(void *) frame->extended_data[0]);
 
 		g_queue_push_tail(out, frame);
 	}
+
+	if (input.len)
+		ilog(LOG_DEBUG, "Dropping %zu trailing bytes of a malformed G.729 payload",
+				(size_t) input.len);
 
 	return 0;
 }
@@ -3732,12 +3750,70 @@ static int cn_decoder_input(decoder_t *dec, const str *data, GQueue *out) {
 	if (ptime <= 0)
 		ptime = 20; // ?
 	int samples = dec->in_format.clockrate * ptime / 1000;
-	dec->avc.avcctx->frame_size = samples;
-	int ret = avc_decoder_input(dec, data, out);
-	if (ret)
-		return ret;
-	if (!out->length)
-		return -1;
+	int max_size = dec->avc.avcctx->frame_size;
+
+	AVFrame *aframe = NULL;
+
+	do {
+		if (samples < max_size)
+			dec->avc.avcctx->frame_size = samples;
+		int ret = avc_decoder_input(dec, data, out);
+		dec->avc.avcctx->frame_size = max_size;
+
+		if (ret)
+			return ret;
+		if (!out->length)
+			return -1;
+
+		AVFrame *oframe = out->head->data;
+
+		// one-shot handling if fewer samples than the CNG's frame size are requested
+		if (!aframe && out->length == 1) {
+			if (oframe->nb_samples >= samples) {
+				oframe->nb_samples = samples;
+				return 0;
+			}
+		}
+
+		// consume frames and merge into single output frame
+
+		if (!aframe) {
+			aframe = av_frame_alloc();
+			aframe->nb_samples = samples;
+			assert(oframe->format == AV_SAMPLE_FMT_S16);
+			aframe->format = oframe->format;
+			assert(oframe->sample_rate == 8000);
+			aframe->sample_rate = oframe->sample_rate;
+			aframe->CH_LAYOUT = oframe->CH_LAYOUT; // should be mono
+			aframe->pts = oframe->pts;
+			aframe->pkt_dts = oframe->pkt_dts;
+			if (av_frame_get_buffer(aframe, 0) < 0)
+				abort();
+
+			aframe->nb_samples = 0; // to track progress
+		}
+
+		while (out->length) {
+			oframe = g_queue_pop_head(out);
+
+			if (oframe->nb_samples <= 0) // error
+				return -1; // XXX leaves frames in `out`
+
+			// use as much as we have and as much as we need
+			int rsamples = MIN(oframe->nb_samples, samples);
+
+			memcpy(aframe->extended_data[0] + aframe->nb_samples * 2,
+					oframe->extended_data[0], rsamples * 2);
+
+			aframe->nb_samples += rsamples;
+			samples -= rsamples; // drop to zero when finished
+
+			av_frame_free(&oframe);
+		};
+	} while (samples > 0);
+
+	g_queue_push_tail(out, aframe);
+
 	return 0;
 }
 
@@ -3794,12 +3870,12 @@ static unsigned int str_to_i_k(str *s) {
 	str intg;
 	str frac = *s;
 	if (str_token(&intg, &frac, '.')) {
-		unsigned int ret = str_to_i(s, 0) * 1000;
+		unsigned int ret = str_to_u(&intg, 0) * 1000;
 		if (frac.len > 1) // at most one decimal digit
 			frac.len = 1;
-		return ret + str_to_i(&frac, 0) * 100;
+		return ret + str_to_u(&frac, 0) * 100;
 	}
-	return str_to_i(s, 0) * 1000;
+	return str_to_u(s, 0) * 1000;
 }
 
 static const char *evs_bw_strings[__EVS_BW_MAX] = { "nb", "wb", "swb", "fb" };
@@ -4144,7 +4220,7 @@ static void evs_select_encoder_format(encoder_t *enc, format_t *req_format, cons
 
 
 static const char *evs_decoder_init(decoder_t *dec, const str *extra_opts) {
-	dec->evs = g_malloc0(evs_decoder_size);
+	dec->evs.ctx = g_malloc0(evs_decoder_size);
 	if (dec->in_format.clockrate != 48000)
 		ilog(LOG_WARN, "EVS: invalid decoder clock rate (%i) requested",
 				fraction_div(dec->in_format.clockrate, &dec->clockrate_fact));
@@ -4152,13 +4228,13 @@ static const char *evs_decoder_init(decoder_t *dec, const str *extra_opts) {
 		ilog(LOG_WARN, "EVS: %i-channel EVS is not supported",
 				dec->in_format.channels);
 	dec->in_format.clockrate = 48000;
-	evs_set_decoder_Fs(dec->evs, dec->in_format.clockrate);
-	evs_init_decoder(dec->evs);
+	evs_set_decoder_Fs(dec->evs.ctx, dec->in_format.clockrate);
+	evs_init_decoder(dec->evs.ctx);
 	return NULL;
 }
 static void evs_decoder_close(decoder_t *dec) {
-	evs_destroy_decoder(dec->evs);
-	g_free(dec->evs);
+	evs_destroy_decoder(dec->evs.ctx);
+	g_free(dec->evs.ctx);
 }
 
 
@@ -4293,7 +4369,7 @@ static const int evs_mode_bits[2][16] = {
 		397, // 19.85 kbit/s // 6
 		461, // 23.05 kbit/s // 7
 		477, // 23.85 kbit/s // 8
-		40, // comfort noise // 9
+		35, // comfort noise // 9
 		0, // invalid // 10
 		0, // invalid // 11
 		0, // invalid // 12
@@ -4436,7 +4512,7 @@ static const char *evs_encoder_init(encoder_t *enc, const str *extra_opts) {
 		// EVS
 		if (o->max_br && enc->bitrate > o->max_br)
 			enc->bitrate = o->max_br;
-		if (o->min_br && enc->bitrate < o->max_br)
+		if (o->min_br && enc->bitrate < o->min_br)
 			enc->bitrate = o->min_br;
 
 		// verify bitrate
@@ -4741,26 +4817,28 @@ static void evs_push_frame(decoder_t *dec, char *frame_data, int bits, int is_am
 	if (av_frame_get_buffer(frame, 0) < 0)
 		abort();
 
-	evs_dec_in(dec->evs, frame_data, bits, is_amr, mode, q_bit, 0, 0);
+	evs_dec_in(dec->evs.ctx, frame_data, bits, is_amr, mode, q_bit, 0, 0);
+
+	dec->evs.amr = is_amr;
 
 	// check for floating point implementation
 	if (evs_syn_output) {
 		// temp float buffer
 		float tmp[n_samples * 3];
 		if (!is_amr)
-			evs_dec_out(dec->evs, tmp, 0);
+			evs_dec_out(dec->evs.ctx, tmp, 0);
 		else
-			evs_amr_dec_out(dec->evs, tmp);
+			evs_amr_dec_out(dec->evs.ctx, tmp);
 		float2int16_array(tmp, n_samples, (void *) frame->extended_data[0]);
 	}
 	else {
 		if (!is_amr)
-			evs_dec_out(dec->evs, frame->extended_data[0], 0);
+			evs_dec_out(dec->evs.ctx, frame->extended_data[0], 0);
 		else
-			evs_amr_dec_out(dec->evs, frame->extended_data[0]);
+			evs_amr_dec_out(dec->evs.ctx, frame->extended_data[0]);
 	}
 
-	evs_dec_inc_frame(dec->evs);
+	evs_dec_inc_frame(dec->evs.ctx);
 
 	pts += n_samples;
 	dec->pts = pts;
@@ -4960,7 +5038,7 @@ static void evs_def_init(struct codec_def_s *def) {
 
 static int evs_dtx(decoder_t *dec, GQueue *out, int ptime) {
 	ilog(LOG_DEBUG, "pushing empty/lost frame to EVS decoder");
-	evs_push_frame(dec, NULL, 0, 0, 0, 0, out);
+	evs_push_frame(dec, NULL, 0, dec->evs.amr, 0, 0, out);
 	return 0;
 }
 

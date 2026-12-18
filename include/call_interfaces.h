@@ -22,6 +22,7 @@ struct ng_media {
 	str id;
 	str type;
 	ng_codecs_q codecs;
+	str_q codec_list;
 	str destination_address;
 	endpoint_t destination;
 
@@ -142,6 +143,11 @@ struct sdp_ng_flags {
 		AP_TRANSCODING,
 		AP_FORCE,
 	} audio_player:2;
+	enum {
+		AK_NONE = 0,
+		AK_SDP,
+		AK_ADDRESS,
+	} alias_key:2;
 	enum endpoint_learning el_option;
 	enum block_dtmf_mode block_dtmf_mode;
 	int delay_buffer;
@@ -219,6 +225,7 @@ RTPE_NG_FLAGS_STR_CASE_HT_PARAMS
 		     rtcp_mirror:1,
 		     trickle_ice:1,
 	             no_rtcp_attr:1,
+	             no_tls_id:1,
 	             full_rtcp_attr:1,
 	             generate_rtcp:1,
 	             generate_rtcp_off:1,
@@ -226,7 +233,6 @@ RTPE_NG_FLAGS_STR_CASE_HT_PARAMS
 	             strict_source:1,
 	             media_handover:1,
 	             dtls_passive:1,
-	             dtls_reverse_passive:1,
 	             osrtp_accept_legacy:1,
 	             osrtp_accept_rfc:1,
 	             osrtp_offer:1,
@@ -292,7 +298,9 @@ RTPE_NG_FLAGS_STR_CASE_HT_PARAMS
 		     nat_wait:1,
 		     pierce_nat:1,
 		     directional:1,
+		     bidirectional:1,
 		     fatal:1,
+		     fast:1,
 		     new_branch:1,
 		     provisional:1,
 		     /* to_tag is used especially by delete handling */
@@ -346,12 +354,15 @@ const char *call_publish_ng(ng_command_ctx_t *, const char *);
 const char *call_subscribe_request_ng(ng_command_ctx_t *);
 const char *call_subscribe_answer_ng(ng_command_ctx_t *);
 const char *call_unsubscribe_ng(ng_command_ctx_t *);
+const char *call_inject_start_ng(ng_command_ctx_t *);
+const char *call_inject_stop_ng(ng_command_ctx_t *);
 const char *call_connect_ng(ng_command_ctx_t *);
 const char *call_transform_ng(ng_command_ctx_t *);
+const char *call_create_ng(ng_command_ctx_t *);
+const char *call_create_answer_ng(ng_command_ctx_t *);
 
 void add_media_to_sub_list(subscription_q *q, struct call_media *media, struct call_monologue *ml);
 
-void save_last_sdp(struct call_monologue *ml, str *sdp, sdp_sessions_q *parsed, sdp_streams_q *streams);
 void call_ng_flags_init(sdp_ng_flags *out, enum ng_opmode opmode);
 void call_ng_free_flags(sdp_ng_flags *flags);
 void call_unlock_release(call_t *c);

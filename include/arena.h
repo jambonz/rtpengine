@@ -23,6 +23,14 @@ INLINE void *__memory_arena_alloc0(size_t len) {
 	return ret;
 }
 #define memory_arena_alloc0(type) ((type *) __memory_arena_alloc0(sizeof(type)))
+
+INLINE char *__memory_arena_memdup(const void *b, size_t len) {
+	char *ret = __memory_arena_alloc(len);
+	memcpy(ret, b, len);
+	return ret;
+}
+#define memory_arena_objdup(o) ((__typeof(&(o))) __memory_arena_memdup(&(o), sizeof(o)))
+
 INLINE char *memory_arena_dup(const char *b, size_t len) {
 	char *ret = __memory_arena_alloc(len + 1);
 	memcpy(ret, b, len);
@@ -69,7 +77,7 @@ INLINE str memory_arena_str_cpy_c(const char *in) {
 }
 INLINE str *memory_arena_str_dup(const str *in) {
 	__auto_type out = memory_arena_alloc(str);
-	*out = memory_arena_str_cpy_len(in->s, in->len);
+	*out = memory_arena_str_cpy_fn(in->s, in->len, in->arena);
 	return out;
 }
 

@@ -131,8 +131,8 @@ sudo apt-get install jambonz-rtpengine
 Push a tag matching `v*-jambonz*` to trigger builds for both amd64 and arm64:
 
 ```bash
-git tag v14.1.1.8-jambonz5
-git push origin v14.1.1.8-jambonz5
+git tag v26.0.1.32-jambonz1
+git push origin v26.0.1.32-jambonz1
 ```
 
 Or trigger manually from the Actions tab → "Build Debian Package" → "Run workflow".
@@ -143,10 +143,10 @@ If GitHub's arm64 runners aren't available, you can build locally on an M1/M2 Ma
 
 ```bash
 # Checkout the tag you want to build
-git checkout v14.1.1.8-jambonz9  # replace with your tag
+git checkout v26.0.1.32-jambonz1  # replace with your tag
 
 # Set the version (must match the tag, without the leading 'v')
-VERSION=14.1.1.8-jambonz9
+VERSION=26.0.1.32-jambonz1
 
 # Build
 docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSION" debian:bookworm bash -c '

@@ -39,6 +39,7 @@ static struct ssrc_entry *create_ssrc_entry_call(void *uptr) {
 		ent->ssrc_map_out = ssl_random();
 	atomic64_set_na(&ent->last_sample, rtpe_now);
 	ent->stats = bufferpool_alloc0(shm_bufferpool, sizeof(*ent->stats));
+	ent->stats->lost_bits = -1; // kernel tracker, so it doesn't count its first 32 packets as lost
 	ent->lost_bits = -1;
 	return &ent->h;
 }
@@ -225,8 +226,10 @@ void *get_ssrc_full(uint32_t ssrc, struct ssrc_hash *ht, bool *created) {
 		LOCK(&ht->lock);
 
 		while (G_UNLIKELY(ht->nq.length > MAX_SSRC_ENTRIES)) {
-			GList *link = g_queue_pop_tail_link(&ht->nq);
-			struct ssrc_entry *old_ent = link->data;
+			struct ssrc_entry *old_ent = ht->nq.tail->data;
+			if (old_ent->obj.ref != 1)
+				break;
+			g_queue_pop_tail_link(&ht->nq);
 			ilog(LOG_DEBUG, "SSRC hash table exceeded size limit (trying to add %s%x%s) - "
 					"deleting SSRC %s%x%s",
 					FMT_M(ssrc), FMT_M(old_ent->ssrc));
@@ -244,6 +247,7 @@ void *get_ssrc_full(uint32_t ssrc, struct ssrc_hash *ht, bool *created) {
 		add_ssrc_entry(ssrc, ent, ht);
 		if (created)
 			*created = true;
+		ht->iters++;
 
 		return ent;
 	}
@@ -326,9 +330,7 @@ static struct ssrc_entry_call *hunt_ssrc(struct call_media *media, uint32_t ssrc
 	if (!media)
 		return NULL;
 
-	for (__auto_type sub = media->media_subscriptions.head; sub; sub = sub->next)
-	{
-		struct media_subscription * ms = sub->data;
+	IQUEUE_FOREACH(&media->media_subscriptions, ms) {
 		struct ssrc_entry_call *e = find_ssrc(ssrc, &ms->media->ssrc_hash_in, NULL);
 		if (e)
 			return e;
@@ -705,20 +707,22 @@ void ssrc_collect_metrics(struct call_media *media) {
 		if (!s)
 			break; // end of list
 
+		// work on a copy, as the estimator itself must stay in RTP timestamp units
+		uint32_t jitter = s->jitter;
 		// exclude zero values - technically possible but unlikely and probably just unset
-		if (!s->jitter)
+		if (!jitter)
 			continue;
 
 		if (s->tracker.most_len > 0 && s->tracker.most[0] != 255) {
 			const rtp_payload_type *rpt = get_rtp_payload_type(s->tracker.most[0],
 					&media->codecs);
 			if (rpt && rpt->clock_rate)
-				s->jitter = s->jitter * 1000 / rpt->clock_rate;
+				jitter = jitter * 1000 / rpt->clock_rate;
 		}
 
 		if (media->streams.head) {
 			LOCK(&media->streams.head->data->lock);
-			RTPE_SAMPLE_SFD(jitter_measured, s->jitter, media->streams.head->data->selected_sfd);
+			RTPE_SAMPLE_SFD(jitter_measured, jitter, media->streams.head->data->selected_sfd);
 		}
 	}
 }

@@ -55,7 +55,7 @@ static struct timerthread codec_timers_thread;
 
 static void rtp_payload_type_copy(rtp_payload_type *dst, const rtp_payload_type *src);
 static void codec_store_add_raw_order(struct codec_store *cs, rtp_payload_type *pt);
-static rtp_payload_type *codec_store_find_compatible(struct codec_store *cs,
+static rtp_payload_type *codec_store_find_compatible(const struct codec_store *cs,
 		const rtp_payload_type *pt);
 static void __rtp_payload_type_add_name(codec_names_ht, rtp_payload_type *pt);
 static void codec_calc_lost(struct ssrc_entry_call *ssrc, uint16_t seq);
@@ -335,6 +335,7 @@ static int packet_decoded_audio_player(decoder_t *decoder, AVFrame *frame, void 
 
 static void codec_touched(struct codec_store *cs, rtp_payload_type *pt);
 
+__attribute__((nonnull(5, 6)))
 static bool __buffer_dtx(struct dtx_buffer *dtxb, struct codec_ssrc_handler *ch,
 		struct codec_ssrc_handler *input_handler,
 		struct transcode_packet *packet, struct media_packet *mp,
@@ -1073,6 +1074,8 @@ static rtp_payload_type *__supp_payload_type(GHashTable *supplemental_sinks, int
 	return pt;
 }
 
+#endif
+
 static int __unused_pt_number(struct call_media *media, struct call_media *other_media,
 		struct codec_store *extra_cs,
 		rtp_payload_type *pt)
@@ -1110,6 +1113,8 @@ next:
 	}
 	return num;
 }
+
+#ifdef WITH_TRANSCODING
 
 static void __check_dtmf_injector(struct call_media *receiver, struct call_media *sink,
 		struct codec_handler *parent,
@@ -1441,7 +1446,7 @@ void __codec_handlers_update(struct call_media *receiver, struct call_media *sin
 		return;
 
 	/* required for updating the transcoding attrs of subscriber */
-	struct media_subscription * ms = call_get_media_subscription(receiver->media_subscribers_ht, sink);
+	struct media_subscription *ms = call_get_media_subscription(receiver->media_subscribers_ht, sink);
 
 	ilogs(codec, LOG_DEBUG, "Setting up codec handlers for " STR_FORMAT_M " #%u -> " STR_FORMAT_M " #%u",
 			STR_FMT_M(&monologue->tag), receiver->index,
@@ -1502,13 +1507,7 @@ void __codec_handlers_update(struct call_media *receiver, struct call_media *sin
 	bool use_audio_player = !!MEDIA_ISSET(sink, AUDIO_PLAYER);
 	bool implicit_audio_player = false;
 
-	if (a.flags && a.flags->audio_player == AP_FORCE)
-		use_audio_player = true;
-	else if (a.flags && a.flags->audio_player == AP_OFF)
-		use_audio_player = false;
-	else if (rtpe_config.use_audio_player == UAP_ALWAYS)
-		use_audio_player = true;
-	else if (rtpe_config.use_audio_player == UAP_PLAY_MEDIA) {
+	if (rtpe_config.use_audio_player == UAP_PLAY_MEDIA) {
 		// check for implicitly enabled player
 		if ((a.flags && a.flags->opmode == OP_PLAY_MEDIA) || (media_player_is_active(other_monologue))) {
 			use_audio_player = true;
@@ -2418,7 +2417,10 @@ static int __handler_func_sequencer(struct media_packet *mp, struct transcode_pa
 		}
 
 		ssrc_in->packets_lost = seq->lost_count;
-		atomic_set_na(&ssrc_in->stats->ext_seq, seq->ext_seq);
+		// stats->ext_seq is the SRTP receive index (packet_index() in rtp.c and the
+		// kernel module) and is already updated for every received packet. The
+		// sequencer's position is an emission position that can legitimately move
+		// backwards, so it must not be written into the receive index.
 
 		ilogs(transcoding, LOG_DEBUG, "Processing RTP packet: seq %u, TS %lu",
 				packet->p.seq, packet->ts);
@@ -2652,9 +2654,10 @@ static int codec_add_dtmf_packet(struct codec_ssrc_handler *ch, struct codec_ssr
 
 skip:
 	ssrc_entry_release(output_ch);
+	size_t ext_len = mp->sink.rtpext->length(mp);
 	char *buf = bufferpool_alloc(media_bufferpool,
-			packet->payload->len + sizeof(struct rtp_header) + RTP_BUFFER_TAIL_ROOM);
-	memcpy(buf + sizeof(struct rtp_header), packet->payload->s, packet->payload->len);
+			packet->payload->len + sizeof(struct rtp_header) + ext_len + RTP_BUFFER_TAIL_ROOM);
+	memcpy(buf + sizeof(struct rtp_header) + ext_len, packet->payload->s, packet->payload->len);
 	if (packet->bypass_seq) // inject original seq
 		codec_output_rtp(mp, &ch->csch, packet->handler ? : h, buf, packet->payload->len, packet->ts,
 				(struct rtp_markers) { .marker = packet->marker },
@@ -3190,7 +3193,8 @@ uint64_t codec_encoder_pts(struct codec_ssrc_handler *ch, struct ssrc_entry_call
 	if (!ch || !ch->encoder) {
 		if (!ssrc_in)
 			return 0;
-		uint64_t cur = atomic_get_na(&ssrc_in->stats->timestamp);
+		// an RTP timestamp, kept in a signed atomic_t, must not be sign-extended
+		uint64_t cur = (uint32_t) atomic_get_na(&ssrc_in->stats->timestamp);
 		// return the TS of the next expected packet
 		if (ch)
 			cur += (uint64_t) ch->ptime * ch->handler->source_pt.clock_rate / 1000;
@@ -3405,13 +3409,15 @@ static bool __buffer_dtx(struct dtx_buffer *dtxb, struct codec_ssrc_handler *dec
 		if (!__dtx_should_do(decoder_handler))
 			return false;
 		ilogs(dtx, LOG_INFO | LOG_FLAG_LIMIT, "No DTX buffer, discarding packet");
-		__transcode_packet_free(packet);
+		if (packet)
+			__transcode_packet_free(packet);
 		return true;
 	}
 
 	unsigned long ts = packet ? packet->ts : 0;
 
-	if (!mp->ssrc_out->seq_set) {
+	// Discard entries have no packet; initialize sequencing with the first real packet.
+	if (packet && !mp->ssrc_out->seq_set) {
 		mp->ssrc_out->seq_set = true;
 		mp->ssrc_out->seq_out = packet->p.seq;
 	}
@@ -4256,7 +4262,7 @@ static void __silence_detect_ ## type(struct codec_ssrc_handler *ch, AVFrame *fr
 		last = NULL; \
  \
 	for (unsigned int i = 0; i < frame->nb_samples; i++) { \
-		if (s[i] <= thres && s[1] >= -thres) { \
+		if (s[i] <= thres && s[i] >= -thres) { \
 			/* silence */ \
 			if (!last) { \
 				/* new event */ \
@@ -4924,48 +4930,62 @@ static void __buffer_delay_raw(struct delay_buffer *dbuf, struct codec_handler *
 #endif
 
 
-void codec_update_all_handlers(struct call_monologue *ml) {
-	for (int i = 0; i < ml->medias->len; i++)
-	{
-		struct call_media * source_media = ml->medias->pdata[i];
-		if (!source_media)
-			continue;
+void codec_update_media_handlers(struct call_media *source_media) {
+	IQUEUE_FOREACH(&source_media->media_subscribers, ms) {
+		struct call_media *sink_media = ms->media;
 
-		for (__auto_type sub = source_media->media_subscribers.head; sub; sub = sub->next)
-		{
-			struct media_subscription * ms = sub->data;
-			struct call_media * sink_media = ms->media;
-
-			if (!sink_media)
-				continue;
-
-			codec_handlers_update(source_media, sink_media);
-		}
-	}
-
-	dialogue_unconfirm(ml, "updating codec handlers");
-}
-void codec_update_all_source_handlers(struct call_monologue *ml, const sdp_ng_flags *flags, bool clear_delay_buffer) {
-
-	for (int i = 0; i < ml->medias->len; i++)
-	{
-		struct call_media * sink_media = ml->medias->pdata[i];
 		if (!sink_media)
 			continue;
 
-		for (__auto_type sub = sink_media->media_subscriptions.head; sub; sub = sub->next)
-		{
-			struct media_subscription * ms = sub->data;
-			struct call_media * source_media = ms->media;
+		codec_handlers_update(source_media, sink_media);
 
-			if (!source_media)
-				continue;
-
-			codec_handlers_update(source_media, sink_media, .flags = flags, .clear_delay_buffer = clear_delay_buffer);
-		}
+		__media_unconfirm(sink_media, "updating codec handlers");
 	}
 
-	dialogue_unconfirm(ml, "updating codec source handlers");
+	__media_unconfirm(source_media, "updating codec handlers");
+}
+
+void codec_update_all_handlers(struct call_monologue *ml) {
+	for (int i = 0; i < ml->medias->len; i++)
+	{
+		struct call_media *source_media = ml->medias->pdata[i];
+		if (!source_media)
+			continue;
+
+		codec_update_media_handlers(source_media);
+	}
+}
+
+void __codec_update_media_source_handlers(struct call_media *sink_media, struct chu_args a) {
+	IQUEUE_FOREACH(&sink_media->media_subscriptions, ms) {
+		struct call_media *source_media = ms->media;
+
+		if (!source_media)
+			continue;
+
+		__codec_handlers_update(source_media, sink_media, a);
+		__media_unconfirm(source_media, "updating codec source handlers");
+	}
+
+	__media_unconfirm(sink_media, "updating codec source handlers");
+}
+
+void __codec_update_all_source_handlers(struct call_monologue *ml, struct chu_args a) {
+	for (int i = 0; i < ml->medias->len; i++)
+	{
+		struct call_media *sink_media = ml->medias->pdata[i];
+		if (!sink_media)
+			continue;
+
+		__codec_update_media_source_handlers(sink_media, a);
+	}
+}
+
+void codec_update_medias_handlers(const medias_q *medias) {
+	for (auto_iter(l, medias->head); l; l = l->next) {
+		codec_update_media_source_handlers(l->data);
+		codec_update_media_handlers(l->data);
+	}
 }
 
 
@@ -4987,6 +5007,9 @@ void codec_calc_jitter(struct ssrc_entry_call *ssrc, unsigned long ts, unsigned 
 		ssrc->jitter += d - ((ssrc->jitter + 8) >> 4);
 }
 static void codec_calc_lost(struct ssrc_entry_call *ssrc, uint16_t seq) {
+	if (!ssrc)
+		return;
+
 	LOCK(&ssrc->h.lock);
 
 	// XXX shared code from kernel module
@@ -5161,7 +5184,6 @@ err2:
 }
 
 
-#ifdef WITH_TRANSCODING
 
 static rtp_payload_type *codec_add_payload_type_pt(rtp_payload_type *pt, struct call_media *media,
 		struct call_media *other_media, struct codec_store *extra_cs)
@@ -5180,6 +5202,9 @@ static rtp_payload_type *codec_add_payload_type_pt(rtp_payload_type *pt, struct 
 
 	return pt;
 }
+
+#ifdef WITH_TRANSCODING
+
 static rtp_payload_type *codec_add_payload_type(const str *codec, struct call_media *media,
 		struct call_media *other_media, struct codec_store *extra_cs)
 {
@@ -5187,11 +5212,7 @@ static rtp_payload_type *codec_add_payload_type(const str *codec, struct call_me
 	return codec_add_payload_type_pt(pt, media, other_media, extra_cs);
 }
 
-
-
 #endif
-
-
 
 
 
@@ -5278,11 +5299,8 @@ static int __codec_options_set1(call_t *call, rtp_payload_type *pt, const str *e
 	// match - apply options
 	if (pt_parsed->bitrate)
 		pt->bitrate = pt_parsed->bitrate;
-	if (!pt->codec_opts.len && pt_parsed->codec_opts.len) {
-		str_free_dup(&pt->codec_opts);
+	if (!pt->codec_opts.len && pt_parsed->codec_opts.len)
 		pt->codec_opts = pt_parsed->codec_opts;
-		pt_parsed->codec_opts = STR_NULL;
-	}
 	payload_type_free(pt_parsed);
 	return 1;
 }
@@ -5619,7 +5637,7 @@ static void codec_store_add_end(struct codec_store *cs, rtp_payload_type *pt) {
 	codec_store_add_link(cs, pt, NULL);
 }
 
-static rtp_payload_type *codec_store_find_compatible_q(struct codec_store *cs, GQueue *q,
+static rtp_payload_type *codec_store_find_compatible_q(const struct codec_store *cs, GQueue *q,
 		const rtp_payload_type *pt)
 {
 	if (!q)
@@ -5631,7 +5649,7 @@ static rtp_payload_type *codec_store_find_compatible_q(struct codec_store *cs, G
 	}
 	return NULL;
 }
-static rtp_payload_type *codec_store_find_compatible(struct codec_store *cs,
+static rtp_payload_type *codec_store_find_compatible(const struct codec_store *cs,
 		const rtp_payload_type *pt)
 {
 	rtp_payload_type *ret;
@@ -5792,9 +5810,7 @@ void __codec_store_populate(struct codec_store *dst, struct codec_store *src, st
 			pt->for_transcoding = orig_pt->for_transcoding;
 			pt->accepted = orig_pt->accepted;
 			pt->bitrate = orig_pt->bitrate;
-			str_free_dup(&pt->codec_opts);
 			pt->codec_opts = orig_pt->codec_opts;
-			orig_pt->codec_opts = STR_NULL;
 			if (pt->for_transcoding)
 				codec_touched(dst, pt);
 		}
@@ -5832,8 +5848,8 @@ void codec_store_copy(struct codec_store *dst, struct codec_store *src) {
 #endif
 }
 
-void codec_store_strip(struct codec_store *cs, str_q *strip, str_case_ht except) {
-	for (__auto_type l = strip->head; l; l = l->next) {
+void codec_store_strip(struct codec_store *cs, const str_q *strip, str_case_ht except) {
+	for (auto_iter(l, strip->head); l; l = l->next) {
 		str *codec = l->data;
 		if (!str_cmp(codec, "all") || !str_cmp(codec, "full")) {
 			if (!str_cmp(codec, "all"))
@@ -5894,10 +5910,10 @@ void codec_store_strip(struct codec_store *cs, str_q *strip, str_case_ht except)
 	}
 }
 
-void codec_store_offer(struct codec_store *cs, str_q *offer, struct codec_store *orig) {
+void codec_store_offer(struct codec_store *cs, const str_q *offer, struct codec_store *orig) {
 	// restore stripped codecs in order: codecs must be present in `orig` but not present
 	// in `cs`
-	for (__auto_type l = offer->head; l; l = l->next) {
+	for (auto_iter(l, offer->head); l; l = l->next) {
 		str *codec = l->data;
 		GQueue *pts = t_hash_table_lookup(cs->codec_names, codec);
 		if (pts && pts->length) {
@@ -5937,9 +5953,9 @@ void codec_store_offer(struct codec_store *cs, str_q *offer, struct codec_store 
 	}
 }
 
-void codec_store_accept(struct codec_store *cs, str_q *accept, struct codec_store *orig) {
+void codec_store_accept(struct codec_store *cs, const str_q *accept, struct codec_store *orig) {
 	// mark codecs as `for transcoding`
-	for (__auto_type l = accept->head; l; l = l->next) {
+	for (auto_iter(l, accept->head); l; l = l->next) {
 		str *codec = l->data;
 		g_auto(rtp_pt_q) pts_matched = TYPED_GQUEUE_INIT;
 
@@ -6007,13 +6023,13 @@ void codec_store_accept(struct codec_store *cs, str_q *accept, struct codec_stor
 	}
 }
 
-int codec_store_accept_one(struct codec_store *cs, str_q *accept, bool accept_any) {
+int codec_store_accept_one(struct codec_store *cs, const str_q *accept, bool accept_any) {
 	// local codec-accept routine: accept first supported codec, or first from "accept" list
 	// if given
 
 	rtp_payload_type *accept_pt = NULL;
 
-	for (__auto_type l = accept->head; l; l = l->next) {
+	for (auto_iter(l, accept->head); l; l = l->next) {
 		// iterate through list and look for the first supported codec
 		str *codec = l->data;
 		if (!str_cmp(codec, "any")) {
@@ -6071,10 +6087,10 @@ int codec_store_accept_one(struct codec_store *cs, str_q *accept, bool accept_an
 	return 0;
 }
 
-void codec_store_track(struct codec_store *cs, str_q *q) {
+void codec_store_track(struct codec_store *cs, const str_q *q) {
 #ifdef WITH_TRANSCODING
 	// just track all codecs from the list as "touched"
-	for (__auto_type l = q->head; l; l = l->next) {
+	for (auto_iter(l, q->head); l; l = l->next) {
 		str *codec = l->data;
 		if (!str_cmp(codec, "all") || !str_cmp(codec, "full")) {
 			cs->tracker->all_touched = 1;
@@ -6093,14 +6109,15 @@ void codec_store_track(struct codec_store *cs, str_q *q) {
 #endif
 }
 
-void codec_store_transcode(struct codec_store *cs, str_q *offer, struct codec_store *orig) {
-#ifdef WITH_TRANSCODING
+__attribute__((nonnull(1, 2)))
+static void codec_store_add_q(struct codec_store *cs, const str_q *offer, struct codec_store *orig,
+		struct rtp_payload_type *(*make_pt)(const str *codec_str, struct call_media *media))
+{
 	// special case of codec_store_offer(): synthesise codecs that were not already present
-	for (__auto_type l = offer->head; l; l = l->next) {
+	for (auto_iter(l, offer->head); l; l = l->next) {
 		str *codec = l->data;
 		// parse out given codec string
-		g_autoptr(rtp_payload_type) pt
-			= codec_make_payload_type_sup(codec, cs->media);
+		g_autoptr(rtp_payload_type) pt = make_pt(codec, cs->media);
 
 		// find matching existing PT if one exists
 		rtp_payload_type *pt_match = NULL;
@@ -6111,18 +6128,19 @@ void codec_store_transcode(struct codec_store *cs, str_q *offer, struct codec_st
 					STR_FMT(codec), pt_match->payload_type);
 			continue;
 		}
-		GQueue *orig_list = t_hash_table_lookup(orig->codec_names, codec);
+		GQueue *orig_list = orig ? t_hash_table_lookup(orig->codec_names, codec) : NULL;
 		if (!orig_list || !orig_list->length || cs->strip_full) {
 			// check for a compatible entry on opposite side
-			codec_store_find_matching_codecs(NULL, &pt_match, orig, codec, pt);
-			if (pt_match) {
-				ilogs(codec, LOG_DEBUG, "Adding previously existing codec " STR_FORMAT,
-						STR_FMT(&pt_match->encoding_with_full_params));
-				codec_touched(cs, pt_match);
-				codec_store_add_order(cs, pt_match);
-				continue;
+			if (orig) {
+				codec_store_find_matching_codecs(NULL, &pt_match, orig, codec, pt);
+				if (pt_match) {
+					ilogs(codec, LOG_DEBUG, "Adding previously existing codec " STR_FORMAT,
+							STR_FMT(&pt_match->encoding_with_full_params));
+					codec_touched(cs, pt_match);
+					codec_store_add_order(cs, pt_match);
+					continue;
+				}
 			}
-
 			ilogs(codec, LOG_DEBUG, "Adding codec " STR_FORMAT
 					" for transcoding",
 					STR_FMT(codec));
@@ -6153,8 +6171,8 @@ void codec_store_transcode(struct codec_store *cs, str_q *offer, struct codec_st
 		// XXX duplicate code
 		for (GList *k = orig_list->head; k; k = k->next) {
 			int pt_num = GPOINTER_TO_INT(k->data);
-			rtp_payload_type *orig_pt = t_hash_table_lookup(orig->codecs,
-					GINT_TO_POINTER(pt_num));
+			rtp_payload_type *orig_pt = orig ? t_hash_table_lookup(orig->codecs,
+					GINT_TO_POINTER(pt_num)) : NULL;
 			if (!orig_pt) {
 				ilogs(codec, LOG_DEBUG, "PT %i missing for offering " STR_FORMAT, pt_num,
 						STR_FMT(codec));
@@ -6182,7 +6200,20 @@ void codec_store_transcode(struct codec_store *cs, str_q *offer, struct codec_st
 			codec_store_add_order(cs, orig_pt);
 		}
 	}
+}
+
+void codec_store_transcode(struct codec_store *cs, const str_q *offer, struct codec_store *orig) {
+#ifdef WITH_TRANSCODING
+	codec_store_add_q(cs, offer, orig, codec_make_payload_type_sup);
 #endif
+}
+
+static rtp_payload_type *codec_make_payload_type_any(const str *codec_str, struct call_media *media) {
+	return codec_make_payload_type(codec_str, media->type_id);
+}
+
+void codec_store_create(struct codec_store *cs, const str_q *offer) {
+	codec_store_add_q(cs, offer, NULL, codec_make_payload_type_any);
 }
 
 void __codec_store_answer(struct codec_store *dst, struct codec_store *src, sdp_ng_flags *flags,
@@ -6350,37 +6381,42 @@ out:
 	codec_store_cleanup(&orig_dst);
 }
 
+void codec_store_synthesise_basic(struct codec_store *dst, const char *reason) {
+	if (!dst->codec_prefs.length) {
+		// no codecs given: add defaults
+		static const str PCMU_str = STR_CONST("PCMU");
+		static const str PCMA_str = STR_CONST("PCMA");
+		codec_store_add_raw_order(dst, codec_make_payload_type(&PCMU_str, MT_AUDIO));
+		codec_store_add_raw_order(dst, codec_make_payload_type(&PCMA_str, MT_AUDIO));
+
+		ilogs(codec, LOG_DEBUG, "Using default codecs PCMU and PCMA for %s", reason);
+	}
+	else {
+		// we already have a list of codecs - make sure they're all supported by us
+		for (__auto_type l = dst->codec_prefs.head; l;) {
+			rtp_payload_type *pt = l->data;
+			if (codec_def_supported(pt->codec_def)) {
+				l = l->next;
+				continue;
+			}
+			ilogs(codec, LOG_DEBUG, "Eliminating unsupported codec " STR_FORMAT
+					"/" STR_FORMAT " for %s",
+					STR_FMT(&pt->encoding_with_params),
+					STR_FMT0(&pt->format_parameters),
+					reason);
+			codec_touched(dst, pt);
+			l = __codec_store_delete_link(l, dst);
+		}
+	}
+}
+
 // offer codecs for non-RTP transcoding scenarios
 void codec_store_synthesise(struct codec_store *dst, struct codec_store *opposite) {
 	if (!dst->media || !opposite->media)
 		return;
 	if (dst->media->type_id == MT_AUDIO && opposite->media->type_id == MT_IMAGE) {
 		// audio <> T.38 transcoder
-		if (!dst->codec_prefs.length) {
-			// no codecs given: add defaults
-			static const str PCMU_str = STR_CONST("PCMU");
-			static const str PCMA_str = STR_CONST("PCMA");
-			codec_store_add_raw_order(dst, codec_make_payload_type(&PCMU_str, MT_AUDIO));
-			codec_store_add_raw_order(dst, codec_make_payload_type(&PCMA_str, MT_AUDIO));
-
-			ilogs(codec, LOG_DEBUG, "Using default codecs PCMU and PCMA for T.38 gateway");
-		}
-		else {
-			// we already have a list of codecs - make sure they're all supported by us
-			for (__auto_type l = dst->codec_prefs.head; l;) {
-				rtp_payload_type *pt = l->data;
-				if (codec_def_supported(pt->codec_def)) {
-					l = l->next;
-					continue;
-				}
-				ilogs(codec, LOG_DEBUG, "Eliminating unsupported codec " STR_FORMAT
-						"/" STR_FORMAT " for T.38 transcoding",
-						STR_FMT(&pt->encoding_with_params),
-						STR_FMT0(&pt->format_parameters));
-				codec_touched(dst, pt);
-				l = __codec_store_delete_link(l, dst);
-			}
-		}
+		codec_store_synthesise_basic(dst, "T.38 gateway");
 	}
 }
 

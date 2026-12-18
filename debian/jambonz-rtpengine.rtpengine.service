@@ -1,5 +1,6 @@
 [Unit]
 Description=jambonz RTP/media proxy
+Documentation=man:rtpengine(8)
 After=syslog.target network-online.target local-fs.target remote-fs.target
 Requires=network-online.target
 

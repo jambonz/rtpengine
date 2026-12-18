@@ -63,7 +63,11 @@ Currently the following commands are defined:
 * subscribe request
 * subscribe answer
 * unsubscribe
+* inject start
+* inject stop
 * connect
+* create
+* create answer
 
 The response dictionary must contain at least one key called `result`.
 The value can be either `ok` or `error`.
@@ -167,6 +171,28 @@ Optionally included keys are:
 	A string value of either `IP4` or `IP6` to select the primary address family in the substituted SDP
 	body. The default is to auto-detect the address family if possible (if the receiving end is known
 	already) or otherwise to leave it unchanged.
+
+* `alias key`
+
+    Contains a string value to control the creation of from-tag aliases. The
+    default is to disable from-tag aliases, which corresponds to the string
+    value `off`. Any other value enables the creation of from-tag aliases.
+
+    A from-tag alias is created when an offer from an unknown from-tag is
+    received, and the criteria selected through the `alias key` value is
+    matched against an existing, known from-tag. If a match is found, the newly
+    appeared from-tag will be remembered as an alias for the existing from-tag
+    going forward. Note that the same `alias key` value must have been used
+    when the offer for the existing from-tag was received for this to work.
+
+    With the value `SDP`, matching is performed on the entire SDP body as
+    received in the offer. In other words, if an offer from an unknown from-tag
+    is received and the identical SDP was previously used in another offer with
+    a different from-tag, then these two from-tags will be considered aliases.
+
+    With the value `address` or `endpoint`, matching is performed on the
+    address/port pair used as connection address in the SDP, specifically the
+    address and port used by the first media section.
 
 * `audio player`
 
@@ -310,24 +336,6 @@ Optionally included keys are:
 
 		Reverts the `passive` setting. Only useful if the `dtls-passive` config option is set.
 
-* `DTLS-reverse`
-
-	Contains a string and influences the behaviour of DTLS-SRTP. Unlike the regular `DTLS` flag, this one
-	is used to control behaviour towards DTLS that was offered to *rtpengine*. In particular, if `passive`
-	mode is used, it prevents *rtpengine* from prematurely sending active DTLS connection attempts.
-	Possible values are:
-
-	- `passive`
-
-		Instructs *rtpengine* to prefer the passive (i.e. server) role for the DTLS
-		handshake. The default is to take the active (client) role if possible. This is useful in cases
-		where the SRTP endpoint isn't able to receive or process the DTLS handshake packets, for example
-		when it's behind NAT or needs to finish ICE processing first.
-
-	- `active`
-
-		Reverts the `passive` setting. Only useful if the `dtls-passive` config option is set.
-
 * `DTLS-fingerprint`
 
 	Contains a string and is used to select the hashing function to generate the DTLS fingerprint
@@ -427,6 +435,11 @@ Optionally included keys are:
 	With `default`, the behaviour will be the same as with `force` if the incoming SDP already
 	had ICE attributes listed. If the incoming SDP did not contain ICE attributes, then no
 	ICE attributes are added.
+
+	For `answer` messages, an endpoint must not negotiate ICE that was absent from
+	the corresponding offer. Prefer `ICE=default` when handling an answer from
+	a peer which might not support ICE. `ICE=force` on an answer cannot invent
+	ICE support when no ICE was offered on that leg.
 
 	With `force-relay`, existing ICE candidates are left in place except `relay`
 	type candidates, and *rtpengine* inserts itself as a `relay` candidate. It will also leave SDP
@@ -1019,6 +1032,14 @@ Spaces in each string may be replaced by hyphens.
 	Corresponds to the *rtpproxy* `a` flag. Advertises an RTP endpoint which uses asymmetric
 	RTP, which disables learning of endpoint addresses (see below).
 
+* `bidirectional`
+
+    For `publish` messages, support bidirectional media flow, i.e. don't
+    respond with `recvonly` media but instead respond with `sendrecv`.
+
+    For `connect` messages, in addition to `directional` sets up media flow in
+    both directions.
+
 * `block DTMF`
 
     Useful in `offer` or `answer` messages to immdiately enable DTMF blocking
@@ -1049,6 +1070,16 @@ Spaces in each string may be replaced by hyphens.
 	When present in a message that sets up codec handlers, enables
 	the DSP to detect in-band DTMF audio tones even when it
 	wouldn't otherwise be necessary.
+
+* `directional`
+
+    Directional methods (block/unblock media/DTMF, and start/stop forwarding)
+    ignore a given `from-tag` by default, in order to support easy operation
+    against controlling agents which always insert one. Adding this flags makes
+    *rtpengine* honour the `from-tag`.
+
+    For `connect` messages, sets up additional media subscriptions instead of
+    doing a full transfer.
 
 * `discard recording`
 
@@ -1160,6 +1191,13 @@ Spaces in each string may be replaced by hyphens.
 * `no rtcp attribute`
 
 	Omit the `a=rtcp` line from the outgoing SDP.
+
+* `no-tls-id` or `no tls id`
+
+	Disables generation of the `a=tls-id` SDP attribute in outgoing SDP and prevents
+	automatic DTLS restart when an ICE restart occurs without a TLS-ID present. This flag
+	is useful in scenarios where TLS-ID handling should be completely bypassed, such as when
+	interoperating with endpoints that don't support or expect the `a=tls-id` attribute.
 
 * `original sendrecv`
 
@@ -1783,6 +1821,12 @@ of zero or more strings. The following flags are defined:
 	result in an error reply (i.e. `"result": "error"`). The default is to reply with a warning only
 	(i.e. `"result": "ok", "warning": ...`).
 
+* `fast`
+
+    Omit adding statistics to the response message. This makes processing of
+    the delete message more light-weight and produces a smaller response
+    message, which is beneficial if the statistics aren't needed.
+
 * `to-tag`
 
 	This flag controls whether the `"To"` tag's value is honoured or ignored when handling
@@ -2135,31 +2179,36 @@ Alternatively the `stop recording` message can be used if either the string
 
 ## `block DTMF` and `unblock DTMF` Messages
 
-These message types must include the key `call-id` in the message. They enable and disable blocking of DTMF
-events (RFC 4733 type packets), respectively.
+These message types must include the key `call-id` in the message. They enable
+and disable blocking of DTMF events (RFC 4733 type packets), respectively.
 
-Packets can be blocked for an entire call if only the `call-id` key is present in the message, or can be blocked
-directionally for individual participants. Participants can be selected by their SIP tag if the `from-tag` key
-is included in the message, they can be selected by their SDP media address if the `address` key is included
-in the message, or they can be selected by the user-provided `label` if the `label` key is included in the
-message. For an address, it can be an IPv4 or IPv6 address, and any participant that is
-found to have a matching address advertised as their SDP media address will have their originating RTP
-packets blocked (or unblocked).
+Packets can be blocked for an entire call if only the `call-id` key is present
+in the message, or can be blocked directionally for individual participants.
+Participants can be selected by their SIP tag if both the `from-tag` key is
+included in the message and the flag `directional` is present, they can be
+selected by their SDP media address if the `address` key is included in the
+message, or they can be selected by the user-provided `label` if the `label`
+key is included in the message. For an address, it can be an IPv4 or IPv6
+address, and any participant that is found to have a matching address
+advertised as their SDP media address will have their originating RTP packets
+blocked (or unblocked).
 
 Unblocking packets for the entire call (i.e. only `call-id` is given) does not
 automatically unblock packets for participants which had their packets blocked
 directionally, unless the string `all` (equivalent to setting `all=all`) is
 included in the `flags` section of the message.
 
-When DTMF blocking is enabled, DTMF event packets will not be forwarded to the receiving peer.
-If DTMF logging is enabled, DTMF events will still be logged to syslog while blocking is enabled. Blocking
-of DTMF events can be enabled and disabled at any time during call runtime.
+When DTMF blocking is enabled, DTMF event packets will not be forwarded to the
+receiving peer.  If DTMF logging is enabled, DTMF events will still be logged
+to syslog while blocking is enabled. Blocking of DTMF events can be enabled and
+disabled at any time during call runtime.
 
 ## `block media` and `unblock media` Messages
 
-Analogous to `block DTMF` and `unblock DTMF` but blocks media packets instead of DTMF packets. DTMF packets
-can still pass through when media blocking is enabled. Media packets can be blocked for an entire call, or
-directionally for individual participants. See `block DTMF` above for details.
+Analogous to `block DTMF` and `unblock DTMF` but blocks media packets instead
+of DTMF packets. DTMF packets can still pass through when media blocking is
+enabled. Media packets can be blocked for an entire call, or directionally for
+individual participants. See `block DTMF` above for details.
 
 In addition to blocking media for just one call participant, it's possible to
 block media for just a single media flow. This is relevant to scenarios that
@@ -2497,9 +2546,16 @@ Similar to an `offer` message except that it is used outside of an offer/answer
 scenario. The media described by the SDP is published to *rtpengine* directly,
 and other peer can then subscribe to the published media to receive a copy.
 
-The message must include the key `sdp` which should describe `sendonly` media;
-and the key `call-id` and `from-tag` to identify the publisher. Most other keys
-and options supported by `offer` are also supported for `publish`.
+The message must include the key `sdp` which should describe `sendonly` media
+(but see below).
+
+The keys `call-id` and `from-tag` may be included to identify the publisher,
+and may refer to an existing publisher or participant to a call. If these keys
+are absent, random strings will be generated to create a new call and/or
+publisher, and they will be returned in the response message.
+
+Most other keys and options supported by `offer` are also supported for
+`publish`.
 
 The reply message will contain an answer SDP in `sdp`, but unlike with `offer`
 this is not a rewritten version of the received SDP, but rather a `recvonly`
@@ -2507,6 +2563,9 @@ answer SDP generated by *rtpengine* locally. Only one codec for each media
 section will be listed, and by default this will be the first supported codec
 from the published media. This can be influenced with the `codec` options
 described above, in particular the `accept` option.
+
+The flag `bidirectional` may be included to support `sendrecv` media instead of
+forcing a `recvonly` and `sendonly` pair.
 
 The list of codecs given in the `accept` option is treated as a list of codec
 preferences, with the first codec listed being the most preferred codec to be
@@ -2574,14 +2633,66 @@ forwarding will start to the endpoint given in the answer SDP.
 This message is a counterpart to `subsscribe answer` to stop an established
 subscription. The subscription to be stopped is identified by the `to-tag`.
 
+## `inject start` Message
+
+This message creates one-way media injection from a source call participant to
+a destination call participant and mixes the injected audio into the destination
+audio stream.
+
+Required keys are:
+
+* `call-id` and `to-tag` to identify the destination participant
+* `source-tag` to identify the source participant
+
+An optional key `source-call-id` can be given to identify the source
+participant in a different call. In this case both calls are merged internally
+before creating the injection.
+
+The command currently applies to audio media only.
+
+Example:
+
+```
+{
+  "command": "inject start",
+  "call-id": "main-call-id",
+  "to-tag": "dst-tag",
+  "source-call-id": "src-call-id",
+  "source-tag": "src-tag"
+}
+```
+
+## `inject stop` Message
+
+Stops one-way media injection previously started by `inject start`.
+
+The same participant selection keys as for `inject start` must be provided:
+
+* `call-id`
+* `to-tag`
+* `source-tag`
+* optional `source-call-id`
+
+Example:
+
+```
+{
+  "command": "inject stop",
+  "call-id": "main-call-id",
+  "to-tag": "dst-tag",
+  "source-call-id": "src-call-id",
+  "source-tag": "src-tag"
+}
+```
+
 ## `connect` Message
 
-This message makes it posible to directly connect the media of two call parties
+This message makes it possible to directly connect the media of two call parties
 without the need for a full offer/answer exchange. The required keys are
-`call-id` to identify the call, and `from-tag and `to-tag` to identify the two
-call parties to connect. The media will be connected in the same way as it
-would through an offer/answer exchange. Transcoding will automaticaly be
-engaged if needed.
+`call-id` to identify the call, and `from-tag` and `to-tag` to identify the two
+call parties to connect. By default, the media will be connected in the same
+way as it would through an offer/answer exchange. Transcoding will
+automatically be engaged if needed.
 
 It's also possible to connect two call parties from two different calls
 (different call IDs). To do so, the second call ID must be given as
@@ -2590,3 +2701,55 @@ that second call. Internally, both calls will be merged into a single call
 object, with both call IDs then corresponding to the same call. This will be
 visible in certain statistics (e.g. two call IDs appearing in the list, but
 only one call being counted).
+
+Adding the flag `directional` changes the behaviour from doing a full call
+transfer (similar to an offer/answer) to only setting up additional media
+subscriptions. In this mode, `connect` instructs *rtpengine* that (a copy of
+the) media received from the call party identified by the `from-tag` shall also
+be delivered to the call party identified by the `to-tag`. Other existing media
+subscriptions are not affected.
+
+Directional mode also makes it possible to specify not just one `from-tag` but
+multiple call parties in order to create multiple new subscriptions with a
+single call. This can be done either with a list of tags in `from-tags` or
+using the `all` flag described elsewhere.
+
+In addition to `directional`, the flag `bidirectional` can be set to set up
+subscriptions not just from the `from-tag` to the `to-tag`, but also in the
+other direction at the same time.
+
+Note that creating multiple source subscriptions for a single destination
+doesn't automatically create a typical "conference" scenario. Specifically, by
+default the destination would get multiple RTP streams delivered, which may be
+acceptable for some clients, but isn't what is usually expected. The `audio
+player` feature described elsewhere is a useful option for this.
+
+## `create` and `create answer` Messages
+
+The `create` message can be used to create a new call, a new party to a call,
+or produce an offer SDP that corresponds to an existing call party. It returns
+an SDP body that can be used to make an "offer" to a remote party.
+
+The keys `call-id` and `from-tag` may be included to identify an existing call
+and/or call party. If the call or call party doesn't yet exist, a new one will
+be created. If these keys are absent, a random string will be generated and
+will be returned in the response message.
+
+If the call party already exists, then an SDP body with attributes
+corresponding to that call party will be returned, i.e. with all established
+media sections, transport protocols, codecs, etc.
+
+A newly created call party will receive a set of standard attributes: one audio
+media, plain RTP, and PCMA and PCMU codecs. These attributes can be adjusted
+with the usual flags described above (e.g. `transport-protocol`, `ICE`, etc). A
+list of audio codecs can be given as `codecs-offer`.
+
+If multiple media sections are needed (e.g. audio and video), a list can be
+given as `medias=[...]`. Each entry in the list should contain a string `type`
+and a list of codec strings in `codecs`. For example: `medias=[[type=audio
+codecs=[G722 PCMA]] [type=video codecs=[VP8 VP9]]]`
+
+The corresponding answer SDP (i.e. the answer received to the SDP returned by
+`create`) can then be passed to *rtpengine* as a `create answer` message. The
+SDP must be placed as `sdp` in the message, and the keys `call-id` and
+`from-tag` must be filled appropriated.

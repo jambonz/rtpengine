@@ -31,12 +31,16 @@ static bool get_key_val(str * key, str * val, str *in_out)
 {
 	if (!str_token_sep(key, in_out, ' '))
 		return false;
-	// key=value ?
-	str k;
+	/* key=value ?
+	 * a bare key (so no `=`) must leave the `val` as null:
+	 * callers distinguish `to-tag` from `to-tag=...` etc. via `val.s`.
+	 * Not using `str_token_sep() here, as it also returns a trailing token
+	 * without a separator, leaving an empty non-null remainder. */
+	str k, v = *key;
 	*val = STR_NULL;
-	if (!str_token_sep(&k, key, '='))
+	if (!str_token(&k, &v, '='))
 		return true;
-	*val = *key;
+	*val = v;
 	*key = k;
 	return true;
 }
@@ -112,7 +116,7 @@ static long long rtpp_get_int_str(rtpp_pos *a, long long def) {
 	str s;
 	if (!rtpp_get_str(a, &s))
 		return def;
-	return str_to_i(&s, def);
+	return str_to_ll(&s, def);
 }
 static bool rtpp_dict_list_end_rewind(rtpp_pos *pos) {
 	// check for dict/list end, which is only valid if it doesn't also start one
@@ -182,6 +186,8 @@ static void rtpp_list_iter(const ng_parser_t *parser, rtpp_pos *pos,
 
 		if (str_callback)
 			str_callback(&pos->cur, idx++, arg);
+		else if (item_callback)
+			item_callback(parser, pos, arg);
 		if (end)
 			break;
 		goto next;

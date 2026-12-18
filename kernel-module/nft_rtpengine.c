@@ -26,6 +26,7 @@
 #include <linux/spinlock.h>
 #include <linux/bsearch.h>
 #include <asm/atomic.h>
+#include <asm/div64.h>
 #include <net/netfilter/nf_tables.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <linux/netfilter_ipv4.h>
@@ -427,7 +428,7 @@ struct re_stream {
 	unsigned int			list_count;
 	wait_queue_head_t		read_wq;
 	wait_queue_head_t		close_wq;
-	int				eof; /* protected by packet_list_lock */
+	atomic_t			eof;
 };
 
 struct re_shm {
@@ -1698,6 +1699,7 @@ static int proc_list_show(struct seq_file *f, void *v) {
 	struct rtpengine_target *g = v;
 	unsigned int i, j;
 	unsigned long flags;
+	uint64_t last_packet;
 
 	seq_printf(f, "local ");
 	seq_addr_print(f, &g->target.local);
@@ -1728,8 +1730,9 @@ static int proc_list_show(struct seq_file *f, void *v) {
 			g->target.pt_media_idx[i]);
 	}
 
-	seq_printf(f, "    last packet: %lli\n",
-			(long long) atomic64_read(&g->target.stats->last_packet_us) / 1000000L);
+	last_packet = atomic64_read(&g->target.stats->last_packet_us);
+	do_div(last_packet, 1000000L);
+	seq_printf(f, "    last packet: %lli\n", (long long) last_packet);
 
 	seq_printf(f, "    SSRC in:");
 	for (i = 0; i < ARRAY_SIZE(g->target.ssrc); i++) {
@@ -2840,6 +2843,8 @@ static ssize_t proc_main_control_write(struct file *file, const char __user *buf
 	if (copy_from_user(&b, buf, buflen))
 		return -EFAULT;
 
+	b[buflen] = '\0';
+
 	if (!strncmp(b, "add ", 4)) {
 		id = simple_strtoul(b + 4, &endp, 10);
 		if (endp == b + 4)
@@ -3047,6 +3052,9 @@ static struct re_stream *get_stream(struct re_call *call, unsigned int idx) {
 		return NULL;
 	if (call && ret->info.idx.call_idx != call->info.call_idx)
 		return NULL;
+	if (atomic_read(&ret->eof))
+		return NULL;
+
 	return ret;
 }
 /* handles the locking (read) and reffing */
@@ -3179,6 +3187,7 @@ out:
 
 	return err;
 }
+
 /* must be called lock-free */
 static void del_call(struct re_call *call, struct rtpengine_table *table) {
 	struct re_stream *stream;
@@ -3206,9 +3215,9 @@ static void del_call(struct re_call *call, struct rtpengine_table *table) {
 	_w_lock(&streams.lock, flags);
 	while (!list_empty(&call->streams)) {
 		stream = list_first_entry(&call->streams, struct re_stream, call_entry);
-		ref_get(stream);
+		list_del_init(&stream->call_entry); // remove from list and steal reference
 		_w_unlock(&streams.lock, flags);
-		del_stream(stream, table); /* removes it from this list */
+		del_stream(stream, table);
 		DBG("re-locking streams.lock\n");
 		_w_lock(&streams.lock, flags);
 	}
@@ -3363,20 +3372,12 @@ static void del_stream(struct re_stream *stream, struct rtpengine_table *table) 
 
 	DBG("del_stream()\n");
 
-	DBG("locking stream's packet list lock\n");
-	spin_lock_irqsave(&stream->packet_list_lock, flags);
-
-	if (stream->eof) {
-		/* already done this */
-		spin_unlock_irqrestore(&stream->packet_list_lock, flags);
+	if (atomic_cmpxchg(&stream->eof, 0, 1)) {
+		// someone else already doing this
 		DBG("stream is EOF\n");
 		stream_put(stream);
 		return;
 	}
-
-	stream->eof = 1;
-
-	spin_unlock_irqrestore(&stream->packet_list_lock, flags);
 
 	clear_stream_packets(stream);
 
@@ -3400,15 +3401,6 @@ static void del_stream(struct re_stream *stream, struct rtpengine_table *table) 
 	}
 	_w_unlock(&streams.lock, flags);
 
-	/* At this point, there should only be 2 references left: ours, and the entry in
-	 * the "streams" array. Any other references are open files and we must wait until
-	 * they're closed. There can be no new open file references as the stream is set
-	 * to eof. */
-	DBG("del_stream() waiting for other refs\n");
-	while (atomic_read(&stream->refcnt) != 2)
-		wait_event_interruptible_timeout(stream->close_wq, atomic_read(&stream->refcnt) == 2, HZ / 10);
-
-	DBG("clearing stream's stream_idx entry\n");
 	_w_lock(&streams.lock, flags);
 	if (streams.array[stream->info.idx.stream_idx] == stream) {
 		auto_array_clear_index(&streams, stream->info.idx.stream_idx);
@@ -3417,6 +3409,12 @@ static void del_stream(struct re_stream *stream, struct rtpengine_table *table) 
 	else
 		printk(KERN_WARNING "BUG in del_stream with streams.array\n");
 	_w_unlock(&streams.lock, flags);
+
+	// wait until we're the last ref. this waits until all open files are closed.
+	// no now refs can be obtained due to eof == 1
+	DBG("del_stream() waiting for other refs\n");
+	while (atomic_read(&stream->refcnt) != 1)
+		wait_event_interruptible_timeout(stream->close_wq, atomic_read(&stream->refcnt) == 1, HZ / 10);
 
 	DBG("del_stream() releasing last ref\n");
 	stream_put(stream);
@@ -3452,8 +3450,7 @@ out:
 
 
 static ssize_t proc_stream_read(struct file *f, char __user *b, size_t l, loff_t *o) {
-	unsigned int stream_idx = (unsigned int) (unsigned long) PDE_DATA(f->f_path.dentry->d_inode);
-	struct re_stream *stream;
+	struct re_stream *stream = f->private_data;
 	unsigned long flags;
 	struct re_stream_packet *packet;
 	ssize_t ret;
@@ -3465,14 +3462,10 @@ static ssize_t proc_stream_read(struct file *f, char __user *b, size_t l, loff_t
 
 	DBG("entering proc_stream_read()\n");
 
-	stream = get_stream_lock(NULL, stream_idx);
-	if (!stream)
-		return -EINVAL;
-
 	DBG("locking stream's packet list lock\n");
 	spin_lock_irqsave(&stream->packet_list_lock, flags);
 
-	while (list_empty(&stream->packet_list) && !stream->eof) {
+	while (list_empty(&stream->packet_list) && !atomic_read(&stream->eof)) {
 		spin_unlock_irqrestore(&stream->packet_list_lock, flags);
 		DBG("list is empty\n");
 		ret = -EAGAIN;
@@ -3480,14 +3473,15 @@ static ssize_t proc_stream_read(struct file *f, char __user *b, size_t l, loff_t
 			goto out;
 		DBG("going to sleep\n");
 		ret = -ERESTARTSYS;
-		if (wait_event_interruptible_timeout(stream->read_wq, !list_empty(&stream->packet_list) || stream->eof, HZ / 10))
+		if (wait_event_interruptible_timeout(stream->read_wq, !list_empty(&stream->packet_list)
+					|| atomic_read(&stream->eof), HZ / 10))
 			goto out;
 		DBG("awakened\n");
 		spin_lock_irqsave(&stream->packet_list_lock, flags);
 	}
 
 	ret = 0;
-	if (stream->eof) {
+	if (atomic_read(&stream->eof)) {
 		DBG("eof\n");
 		spin_unlock_irqrestore(&stream->packet_list_lock, flags);
 		goto out;
@@ -3554,20 +3548,14 @@ err:
 	free_packet(packet);
 
 out:
-	stream_put(stream);
 	return ret;
 }
 static unsigned int proc_stream_poll(struct file *f, struct poll_table_struct *p) {
-	unsigned int stream_idx = (unsigned int) (unsigned long) PDE_DATA(f->f_path.dentry->d_inode);
-	struct re_stream *stream;
+	struct re_stream *stream = f->private_data;
 	unsigned long flags;
 	unsigned int ret = 0;
 
 	DBG("entering proc_stream_poll()\n");
-
-	stream = get_stream_lock(NULL, stream_idx);
-	if (!stream)
-		return POLLERR;
 
 	poll_wait(f, &stream->read_wq, p);
 
@@ -3576,14 +3564,12 @@ static unsigned int proc_stream_poll(struct file *f, struct poll_table_struct *p
 
 	if (!list_empty(&stream->packet_list))
 		ret |= POLLIN | POLLRDNORM;
-	if (stream->eof)
+	if (atomic_read(&stream->eof))
 		ret |= POLLIN | POLLRDNORM | POLLHUP | POLLRDHUP;
 
 	DBG("returning from proc_stream_poll()\n");
 
 	spin_unlock_irqrestore(&stream->packet_list_lock, flags);
-
-	stream_put(stream);
 
 	return ret;
 }
@@ -3592,7 +3578,6 @@ static int proc_stream_open(struct inode *i, struct file *f) {
 	int err;
 	unsigned int stream_idx = (unsigned int) (unsigned long) PDE_DATA(f->f_path.dentry->d_inode);
 	struct re_stream *stream;
-	unsigned long flags;
 
 	DBG("entering proc_stream_open()\n");
 
@@ -3603,30 +3588,23 @@ static int proc_stream_open(struct inode *i, struct file *f) {
 	if (!stream)
 		return -EIO;
 
-	spin_lock_irqsave(&stream->packet_list_lock, flags);
-	if (stream->eof) {
-		spin_unlock_irqrestore(&stream->packet_list_lock, flags);
+	if (atomic_read(&stream->eof)) {
 		stream_put(stream);
 		return -ETXTBSY;
 	}
-	spin_unlock_irqrestore(&stream->packet_list_lock, flags);
+
+	f->private_data = stream;
 
 	return 0;
 }
 
 static int proc_stream_close(struct inode *i, struct file *f) {
-	unsigned int stream_idx = (unsigned int) (unsigned long) PDE_DATA(f->f_path.dentry->d_inode);
-	struct re_stream *stream;
+	struct re_stream *stream = f->private_data;
 
 	DBG("entering proc_stream_close()\n");
 
-	stream = get_stream_lock(NULL, stream_idx);
-	if (!stream)
-		return -EIO;
-	/* release our own ref and the ref from _open */
 	stream_put(stream);
-	stream_put(stream);
-
+	f->private_data = NULL;
 	proc_generic_close_modref(i, f);
 
 	return 0;
@@ -3647,7 +3625,7 @@ static void add_stream_packet(struct re_stream *stream, struct re_stream_packet 
 	spin_lock_irqsave(&stream->packet_list_lock, flags);
 
 	err = 0;
-	if (stream->eof)
+	if (atomic_read(&stream->eof))
 		goto err; /* we accept, but ignore/discard */
 
 	DBG("adding packet to queue\n");
@@ -5209,6 +5187,11 @@ static int send_proxy_packet(struct sk_buff *skb, const struct re_address *src, 
 		goto drop;
 	}
 
+	/* This skb was received from the network but is now being reinjected as
+	 * a new locally generated packet. Drop inherited routing, conntrack, and
+	 * netfilter metadata before handing it to the IP output path. */
+	skb_scrub_packet(skb, true);
+
 	switch (src->family) {
 		case AF_INET:
 			return send_proxy_packet4(skb, src, dst, tos, net);
@@ -6455,7 +6438,7 @@ static int rtpengine46(struct sk_buff *skb, struct sk_buff *oskb,
 	skb_pull(skb, sizeof(*uh));
 
 	datalen = ntohs(uh->len);
-	if (datalen < sizeof(*uh))
+	if (datalen < sizeof(*uh) || datalen > oskb->len - (oskb->transport_header - oskb->network_header))
 		goto out_no_target;
 	datalen -= sizeof(*uh);
 	DBG("udp payload = %u\n", datalen);
@@ -6925,7 +6908,7 @@ static const struct nft_expr_ops rtpengine_inet_ops = {
 	.init			= rtpengine_expr_init,
 	.dump			= rtpengine_expr_dump,
 	.validate		= rtpengine_expr_validate,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,17,0)
+#ifdef NFT_REDUCE_READONLY
 	.reduce			= NFT_REDUCE_READONLY,
 #endif
 };
@@ -6937,7 +6920,7 @@ static const struct nft_expr_ops rtpengine_ipv4_ops = {
 	.init			= rtpengine_expr_init,
 	.dump			= rtpengine_expr_dump,
 	.validate		= rtpengine_expr_validate,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,17,0)
+#ifdef NFT_REDUCE_READONLY
 	.reduce			= NFT_REDUCE_READONLY,
 #endif
 };
@@ -6949,7 +6932,7 @@ static const struct nft_expr_ops rtpengine_ipv6_ops = {
 	.init			= rtpengine_expr_init,
 	.dump			= rtpengine_expr_dump,
 	.validate		= rtpengine_expr_validate,
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5,17,0)
+#ifdef NFT_REDUCE_READONLY
 	.reduce			= NFT_REDUCE_READONLY,
 #endif
 };

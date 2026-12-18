@@ -1,3 +1,15 @@
+jambonz-rtpengine (26.0.1.32-jambonz1) bookworm; urgency=medium
+
+  * Rebase the jambonz packaging onto upstream mr26.0.1.32.
+  * Drop the three kernel-module patches carried on 14.1.1.8; all are
+    included upstream in this release.
+  * jambonz-rtpengine-dkms postinst: restart the daemon only once
+    jambonz-rtpengine is configured, so a fresh install no longer starts
+    it before its config file is in place.
+  * ci: non-tag builds get a <changelog version>~git<sha> version.
+
+ -- jambonz <support@jambonz.org>  Fri, 18 Dec 2026 12:00:00 +0000
+
 jambonz-rtpengine (14.1.1.8-jambonz9) bookworm; urgency=medium
 
   * docs: fix gh workflow status check command in README
@@ -104,119 +116,586 @@ jambonz-rtpengine (14.1.1.8-jambonz1) bookworm; urgency=medium
 
  -- jambonz <support@jambonz.org>  Tue, 05 May 2026 18:00:00 +0000
 
-ngcp-rtpengine (14.1.1.8+0~mr14.1.1.8) unstable; urgency=medium
+ngcp-rtpengine (26.0.1.32+0~mr26.0.1.32) unstable; urgency=medium
 
   [ Richard Fuchs ]
-  * [e2f0dd3] MT#55283 remove stray log message
-  * [a013cfb] MT#55283 fix test case
-  * [ac89732] MT#55283 fix random seq under DTX
-  * [5f8d75e] MT#55283 tests for Iecdd3d28
+  * [af60fe8] MT#55283 add missing lock
+  * [41674f3] MT#55283 add locking to streambuf_stream
+  * [78803a7] MT#55283 protect NG callbacks from closed sockets
+  * [f907255] MT#55283 additional streambuf locking
+  * [3f09cdc] MT#55283 missing lock in notify_tcp_client
+  * [8db5399] MT#55283 fix double lock
+  * [7c24479] MT#55283 fix incorrect listener cleanups
+  * [f2e1cc4] MT#55283 streamline/fix NG listener init & shutdwn
+  * [58ec8e3] MT#55283 use correct SDES ctx when bundled
+  * [7e1dd0a] MT#55283 unkernelize linked streams on SSRC change
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 01 May 2026 00:04:02 +0200
+  [ Idan Freiberg ]
+  * [9b672e9] MT#55283 kernel-module: pass CC to the nft_expr_ops compile test
 
-ngcp-rtpengine (14.1.1.7+0~mr14.1.1.7) unstable; urgency=medium
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 14 Dec 2026 20:36:28 +0100
+
+ngcp-rtpengine (26.0.1.31+0~mr26.0.1.31) unstable; urgency=medium
 
   [ Richard Fuchs ]
-  * [1325431] MT#55283 prevent SSRC deadlock
-  * [47d0ac4] MT#55283 defuse error message
-  * [89b8b6d] MT#55283 move check for destinations
-  * [5cad3e3] MT#55283 extend search for compatible codec
-  * [aea94bf] MT#55283 test for Ib1b9e08e65f
+  * [71ddaa3] MT#55283 protect against pointer wrap/overflow
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 27 Apr 2026 17:45:37 +0200
+  [ Nikolay Feshenko ]
+  * [300ca99] MT#55283 injected DTMF starts on RTP timestamps past 2^31
 
-ngcp-rtpengine (14.1.1.6+0~mr14.1.1.6) unstable; urgency=medium
+  [ Donat Zenichev ]
+  * [eada249] MT#66899 rtpp flags handling: bare key mustn't get an empty value
+  * [010f3f7] MT#66899 t: cover bare to-tag case from efc2f2035
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 14 Dec 2026 13:38:10 +0100
+
+ngcp-rtpengine (26.0.1.30+0~mr26.0.1.30) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [a05dac8] MT#55283 adjust EVS/AMR SID length
+  * [37f622f] MT#55283 update EVS patches
+  * [52bde78] MT#55283 update EVS tests after I3c7bfa6375
+  * [6345876] MT#55283 special handling for EVS/AMR DTX
+  * [968d3b1] MT#55283 fix null function call
+  * [f366402] MT#55283 test for Ia5ef40452
+  * [7b58af1] MT#55283 update dtls_connection_init return type
+  * [c3d3b28] MT#55283 update internal DTLS flags to bool
+  * [b261205] MT#55283 reset fingerprint status w/ DTLS restart
+  * [7a56818] MT#55283 silence ENOENT error message
+
+  [ Nikolay Feshenko ]
+  * [832c6f5] MT#55283 an answer sets the trickle ICE flags of its media
+
+  [ Antti Isoaho ]
+  * [b488bed] MT#55283 G.729: decode payloads per RFC 3551
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 26 Nov 2026 12:43:52 +0100
+
+ngcp-rtpengine (26.0.1.29+0~mr26.0.1.29) unstable; urgency=medium
+
+  [ TristanInSec ]
+  * [7a40738] MT#55283 rtcp: account for fixed header size in report block validation
+
+  [ Richard Fuchs ]
+  * [a0373b2] MT#55283 refactor into op_is_offer
+  * [dc551ad] MT#55283 update comment after Ie9170f71f7
+  * [2977b9a] MT#55283 init state variables
+  * [df75a74] MT#55283 fix perl warning
+  * [c90cdb8] MT#55283 use mux_timeout for DTLS completion
+  * [4c58e36] MT#55283 test: ROC across DTLS restarts
+  * [b2845aa] MT#55283 split out ROC reset function
+  * [9739fde] MT#55283 reset SRTP ROC after DTLS reset
+  * [521e28f] MT#55283 fix test return values
+  * [767ad63] MT#55283 use op_is_offer
+  * [36f9004] MT#55283 clarify variable names
+  * [6736ffb] MT#55283 simplify ICE state check
+  * [21950a1] MT#55283 streamline ICE decision making
+  * [dbf4456] MT#55283 extend tests after I5074002be
+  * [1049dd2] MT#55283 drop stray STUN packets
+  * [0980013] MT#55283 update nft build version test
+
+  [ Jorge Leal ]
+  * [73a3e0b] MT#55283 Do not hold the egress SSRC lock while the send timer emits RTCP
+  * [0cf8ff9] MT#55283 Keep the egress index on plain RTP output fed by SRTP or AVPF
+
+  [ Nikolay Feshenko ]
+  * [1a76859] MT#55283 kernelize one stream of a call at a time and within the output limit
+  * [309db86] MT#55283 a playback into the audio player is not served from the player cache
+
+  [ Peter Pulham ]
+  * [d6aaa49] MT#55283 redis: index the labels of restored monologues
+
+  [ AaronActu ]
+  * [e57295d] MT#55283 mix_buffer: fix the source position when the buffer is exactly full
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 19 Nov 2026 15:56:52 +0100
+
+ngcp-rtpengine (26.0.1.28+0~mr26.0.1.28) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [df308c0] MT#66417 codec_add_dtmf_packet: add room for the header extension
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 04 Nov 2026 11:47:08 +0100
+
+ngcp-rtpengine (26.0.1.27+0~mr26.0.1.27) unstable; urgency=medium
+
+  [ Kevin Binetruy ]
+  * [389b38d] MT#55283 cli: reconnect only the Redis connections that exist
+  * [e7c07d5] MT#55283 redis: do not read past a short INFO reply
+  * [177a8c0] MT#55283 redis: print the command timeout in milliseconds
+  * [7a103c1] MT#55283 redis: never delete a foreign call's key after a failed restore
+  * [3f08f8e] MT#55283 cli: parse arguments without reading past the str
+
+  [ Richard Fuchs ]
+  * [e56baff] MT#55283 upgrade fd in struct to union
+  * [f4d9338] MT#55283 further upgrade poller union
+  * [a561d29] MT#55283 prevent racy reuse of poller slots
+  * [6fb9623] MT#55283 fix int/uint mixup
+  * [3d196a5] MT#55283 check skb->len against UDP header
+  * [977d1c3] MT#55283 fix socket_error signedness
+  * [d66dcdd] MT#55283 fix possible array overflow
+  * [ffe9d52] MT#55283 fix tests after I8bfaff33247
+  * [0d2319d] MT#55283 extend SRTCP support in test suite
+  * [a555c65] MT#55283 use correct crypto context for SRTCP out
+  * [3ac6ca8] MT#55283 tests for I494018b56
+  * [17bbd82] MT#55283 fix iqueue pop linkage
+
+  [ Darwvin ]
+  * [5004ee9] MT#55283 homer: reset TCP connection on EOF before sending HEP frames
+  * [7b36a34] MT#55283 ice: avoid forcing ICE in a non-ICE answer without an ICE agent
+  * [e1b6dd0] MT#55283 docs: clarify ICE negotiation constraints for answer messages
+  * [4c47a90] MT#55283 tests: cover ICE=force with non-ICE answer and bidirectional RTP
+  * [3d46382] MT#55283 tests: wire forced-ICE answer regression into daemon test targets
+
+  [ Arman Bahlakeh ]
+  * [f6e1c3a] MT#55283 transcode: do not write the sequencer position into the SRTP receive index
+
+  [ Idan Freiberg ]
+  * [9cbadac] MT#55283 Fix SRTP initialization for created endpoints
+
+  [ Dragos Oancea ]
+  * [6cdc9ae] MT#55283 EVS: fix lower bitrate clamp comparing against max_br
+  * [274f54b] MT#55283 opus: size decoder output buffer for the longest Opus packet
+
+  [ darwvin-dev ]
+  * [bfe4c64] MT#55283 websocket: prevent HTTP disconnect deadlock by deferring writable callbacks (#2197)
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 02 Nov 2026 18:46:29 +0100
+
+ngcp-rtpengine (26.0.1.26+0~mr26.0.1.26) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [bde7130] MT#55283 fix compile error
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 16 Oct 2026 17:37:01 +0200
+
+ngcp-rtpengine (26.0.1.25+0~mr26.0.1.25) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [d5806e9] MT#55283 check validity of cached entry
+  * [bc9cce7] MT#55283 honour actual output PT for cache players
+  * [a814005] MT#55283 move setting of RECEIVED flag
+  * [1067b4d] MT#55283 redirect additional call pointers
+  * [33c589b] MT#55283 decrease length in iqueue_delete
+  * [3e1d899] MT#55283 write proc packet also when forwarding
+  * [41cdf9d] MT#65420 stricter str_to_X family
+  * [b33f68c] MT#55283 switch to bounded str_to_*
+  * [c16a75c] MT#55283 set PTS after input reset
+  * [78bb2ae] MT#55283 keep number of slots if media slots is unset
+  * [cf67ddc] MT#55283 guard against runaway recursion
+
+  [ baseballyama ]
+  * [9b91532] MT#55283 Keep the takeover grace period until media is accepted
+
+  [ Dragos Vingarzan ]
+  * [617d11d] MT#55283 fix: null-packet dereference in DTX sequence initialization
+  * [2d82030] MT#55283 fix: retain SDP state for created and subscribed endpoints
+
+  [ darwvin-dev ]
+  * [bfbe094] MT#55283 don't clobber jitter estimator in metrics collection
+  * [c513de8] MT#55283 initialise kernel SSRC loss tracker
 
   [ Orgad Shaneh ]
-  * [af18d16] MT#55283 CI: Build also arm64 debian packages
+  * [93a46d4] MT#55283 keep a=label in publish answer
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 16 Oct 2026 14:28:32 +0200
+
+ngcp-rtpengine (26.0.1.24+0~mr26.0.1.24) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [5a52883] MT#66271 discard ICE agent when peer drops ice or `ICE=remove`
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 12 Oct 2026 17:40:32 +0200
+
+ngcp-rtpengine (26.0.1.23+0~mr26.0.1.23) unstable; urgency=medium
 
   [ Richard Fuchs ]
-  * [3614f61] MT#55283 fill RTCP endpoint even if same
+  * [8bede8b] MT#55283 don't do ICE checks on closed sockets
+  * [3edba30] MT#55283 move functions
+  * [8c77ec0] MT#55283 add early DTLS tests
+  * [8450ca3] MT#55283 ignore incorrect use of DTLS=passive
+  * [7ac51e3] MT#55283 retain TLS ID for answer role change
+  * [29d4de8] MT#55283 improve setup=actpass logic
+  * [7318384] MT#55283 combine DTLS= and DTLS-reverse=
+  * [32f3688] MT#55283 tests for I0ded946, I49dcd93, I5423928
+  * [a4e2d81] MT#55283 fix compiler warnings
+  * [3dff961] MT#55283 fix compiler warning
+  * [4950df9] MT#55283 fix compiler warning
+  * [66433dc] MT#55283 close ports that can't be used
+  * [47e8959] MT#55283 fix stop_forwarding monologue mixup
+  * [af79d00] MT#55283 fix hash table update
+  * [e2fd936] MT#55283 fix nested string lookup booboo
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 22 Apr 2026 18:59:40 +0200
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 16 Sep 2026 16:21:06 +0200
 
-ngcp-rtpengine (14.1.1.5+0~mr14.1.1.5) unstable; urgency=medium
+ngcp-rtpengine (26.0.1.22+0~mr26.0.1.22) unstable; urgency=medium
 
   [ Richard Fuchs ]
-  * [3ec1490] MT#55283 extend "answer only" logic
-  * [fa31919] MT#55283 tests for I7e2efc4347
-  * [d7727c9] MT#55283 also use offered_codecs for the answerer
-  * [516d75f] MT#55283 tests for I1f9a15763
-  * [3f814a4] MT#55283 some more tests
-  * [07456c6] MT#55283 fix possible UAF
+  * [e8ebc0d] MT#55283 update test for .reduce method
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 07 Aug 2026 13:33:11 +0200
+
+ngcp-rtpengine (26.0.1.21+0~mr26.0.1.21) unstable; urgency=medium
+
+  [ Guillem Jover ]
+  * [884cbe9] MT#55283 kernel-module: Use do_div() instead of 64-bit division operator
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 31 Jul 2026 14:30:36 +0200
+
+ngcp-rtpengine (26.0.1.20+0~mr26.0.1.20) unstable; urgency=medium
+
+  [ Alexander Bakker ]
+  * [cb6872c] MT#55283 Treat missing a=fmtp as defaults for AMR
+
+  [ Gustavo Almeida ]
+  * [185bbd2] MT#55283 fix: add guard to avoid packet sent on shutdown on already dead streams
+
+  [ Richard Fuchs ]
+  * [4a1d157] MT#55283 don't evict objects still in use
+  * [08f50fb] MT#55283 add missing iters increment
+  * [433a8aa] MT#55283 add missing CPPFLAGS_DEFAULT
+  * [9d14b6b] MT#55283 don't pop entries that shouldn't be
+
+  [ Guillem Jover ]
+  * [1e3cabe] MT#55283 Fix typos
+  * [77a31ab] MT#55283 Add Description keys to systemd service files
+  * [76e2a66] MT#55283 Call gzip with -n for reproducible output
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 30 Jul 2026 14:25:33 +0200
+
+ngcp-rtpengine (26.0.1.19+0~mr26.0.1.19) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [194aba1] MT#55283 media_socket: lock sink earlier when kernelizing
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 22 Jul 2026 11:02:10 +0200
+
+ngcp-rtpengine (26.0.1.18+0~mr26.0.1.18) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [96ed6c6] MT#55283 call: add a socket family guard
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 21 Jul 2026 14:27:09 +0200
+
+ngcp-rtpengine (26.0.1.17+0~mr26.0.1.17) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [be586fe] MT#55283 altered endpoint learning with ICE
+  * [5debb6c] MT#55283 tests for Ieac289335
+  * [f1e99cf] MT#55283 ensure null termination
+  * [15f7956] MT#55283 add missing socket reset flag
+
+  [ Idan Freiberg ]
+  * [21eb439] MT#55283 kernel-module: scrub forwarded skb metadata
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 17 Jul 2026 13:55:45 +0200
+
+ngcp-rtpengine (26.0.1.16+0~mr26.0.1.16) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [b4b5835] MT#55283 update docs
+  * [8cc7d97] MT#55283 fix compilation for kernel >= 7.1
+  * [17d91af] MT#55283 add missing build flags to preload libs
+  * [360f925] MT#55283 early return for no-support case
+  * [16b4bb2] MT#55283 further defuse error log
+  * [9200e81] MT#55283 set kernelized+no support flag
+  * [a6e1318] MT#55283 kernel in/out even in drop case
+  * [8fb557b] MT#55283 unconditionally clear no-support flag
+  * [6474afc] MT#55283 fix compiler warning
+  * [2842aa8] MT#55283 add extra null checks
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 10 Jul 2026 16:53:37 +0200
+
+ngcp-rtpengine (26.0.1.15+0~mr26.0.1.15) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [2cccbb6] MT#65392 add "fast" flag for delete processing
+  * [d63c237] MT#55283 fix ffmpeg CNG usage
+  * [39329d2] MT#55283 more leniency for rejected streams
+  * [d4c1102] MT#65392 add ssrc-reporting config option
+  * [4fbb023] MT#55283 defuse error message
+  * [ab548fe] MT#55283 protect against NULL ssrc_in
+
+  [ Alexander Bakker ]
+  * [2083364] MT#55283 Set valid decrypt fields for non-forwarding kernel targets
+  * [84063d1] MT#55283 Defuse kernelize error for SRTP encryption not yet negotiated
+  * [66a2f78] MT#55283 Unref ports after re-subscribe
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 29 Jun 2026 16:23:51 +0200
+
+ngcp-rtpengine (26.0.1.14+0~mr26.0.1.14) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [c7df450] MT#55283 refcount ICE stream_fds
+  * [0c67f6c] MT#55283 defuse MoH tests by default
+  * [e1d9806] MT#55283 iterate correct list
+  * [694a456] MT#55283 add missing CPPFLAGS
+  * [0871b9f] MT#55283 fix silence detection typo/bug
+  * [1071c46] MT#55283 improve no-transcoding build profile
+
+  [ Victor Seva ]
+  * [c770689] MT#55283 pkg/deb: support Ubuntu Resolute 26.04 LTS
+
+  [ Donat Zenichev ]
+  * [95a34fc] MT#61856 media_socket: make `release_reserved_port()` non-fragile
+  * [78743cc] MT#61856 media_socket: `extmap_short_is_valid_data()` no 0 len
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 24 Jun 2026 21:13:24 +0200
+
+ngcp-rtpengine (26.0.1.13+0~mr26.0.1.13) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [99fef59] MT#61856 call_interfaces: block silence media, iteration bug
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 27 May 2026 18:22:52 +0200
+
+ngcp-rtpengine (26.0.1.12+0~mr26.0.1.12) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [7f77bf1] MT#55283 fix bencode buffer alignment
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 27 May 2026 16:02:19 +0200
+
+ngcp-rtpengine (26.0.1.11+0~mr26.0.1.11) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [092c152] MT#62750 media_player: revert `ilog()`
+  * [2fa697c] MT#62750 media_player: skip MP init if there is ongoing MoH
+  * [f1a6db6] MT#62750 stop media: if MoH is ongoing, ignore the command
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 27 May 2026 14:55:05 +0200
+
+ngcp-rtpengine (26.0.1.10+0~mr26.0.1.10) unstable; urgency=medium
+
+  [ Donat Zenichev ]
+  * [5fa0452] MT#61856 media_player: add cached file func, name ownership issue
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 26 May 2026 23:33:38 +0200
+
+ngcp-rtpengine (26.0.1.9+0~mr26.0.1.9) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [14aa8e5] MT#55283 add missing lock in JB
+  * [755e7f8] MT#55283 ignore ICE=force for answer SDPs
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 18 May 2026 19:30:45 +0200
+
+ngcp-rtpengine (26.0.1.8+0~mr26.0.1.8) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [ccd8782] MT#55283 slightly defuse some tests
+  * [4356566] MT#55283 dynamically allocate shm map
+
+  [ Donat Zenichev ]
+  * [71d29c7] MT#61856 main: prevent duplicated usage of `F` shortcut
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 18 May 2026 18:07:22 +0200
+
+ngcp-rtpengine (26.0.1.7+0~mr26.0.1.7) unstable; urgency=medium
+
+  [ Orgad Shaneh ]
+  * [ac0487f] MT#55283 Fix deb build
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 14 May 2026 19:41:11 +0200
+
+ngcp-rtpengine (26.0.1.6+0~mr26.0.1.6) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [8b583ca] MT#55283 don't free codec_opts
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 14 May 2026 14:23:25 +0200
+
+ngcp-rtpengine (26.0.1.5+0~mr26.0.1.5) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [e59a6ad] MT#55283 prevent possible NULL dereference
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 12 May 2026 15:17:48 +0200
+
+ngcp-rtpengine (26.0.1.4+0~mr26.0.1.4) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [301da10] MT#55283 prevent SSRC deadlock
+  * [d015738] MT#55283 extend search for compatible codec
+  * [1c4cc31] MT#55283 test for Ib1b9e08e65f
+  * [1109fcc] MT#55283 move check for destinations
+  * [89c12fe] MT#55283 remove stray log message
+  * [781df98] MT#55283 fix test case
+  * [076a23a] MT#55283 fix random seq under DTX
+  * [4d06213] MT#55283 tests for Iecdd3d28
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 01 May 2026 00:03:39 +0200
+
+ngcp-rtpengine (26.0.1.3+0~mr26.0.1.3) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [4f96947] MT#55283 fill RTCP endpoint even if same
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 22 Apr 2026 18:59:34 +0200
+
+ngcp-rtpengine (26.0.1.2+0~mr26.0.1.2) unstable; urgency=medium
+
+  [ Orgad Shaneh ]
+  * [32a698c] MT#55283 CI: Build also arm64 debian packages
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 22 Apr 2026 14:58:51 +0200
+
+ngcp-rtpengine (26.0.1.0+0~mr26.0.1.0) unstable; urgency=medium
+
+  * New release.
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 21 Apr 2026 16:26:14 +0200
+
+ngcp-rtpengine (26.0.0.1+0~mr26.0.0.1) unstable; urgency=medium
+
+  [ Richard Fuchs ]
+  * [7d95417] MT#55283 fix possible UAF
 
   [ Federico Cabiddu ]
-  * [4b236aa] MT#55283 kernel-module: clear skb->mark before forwarding to fix Cilium routing
-  * [5e42e52] MT#55283 kernel-module: zero queue_mapping before forwarding to fix Cilium throttle drop
-  * [c6c7071] MT#55283 kernel-module: zero skb->tstamp before forwarding to fix fq horizon drop
+  * [14b9a64] MT#55283 kernel-module: clear skb->mark before forwarding to fix Cilium routing
+  * [e3ae44a] MT#55283 kernel-module: zero queue_mapping before forwarding to fix Cilium throttle drop
+  * [57c0a80] MT#55283 kernel-module: zero skb->tstamp before forwarding to fix fq horizon drop
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 09 Apr 2026 17:55:33 +0200
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Mon, 20 Apr 2026 10:32:12 +0200
 
-ngcp-rtpengine (14.1.1.4+0~mr14.1.1.4) unstable; urgency=medium
+ngcp-rtpengine (26.0.0.0+0~mr26.0.0.0) unstable; urgency=medium
 
-  [ Michael Prokop ]
-  * [6df3f89] MT#55283 GH: automate GitHub releases for mr* tags, build Debian packages for PRs + update to trixie
+  * New release.
 
-  [ Richard Fuchs ]
-  * [884946a] MT#55283 update GH build actions
-  * [1f085e1] MT#55283 rework info printing for sub-req
-  * [6cfb836] MT#55283 set media label only for out direction
-  * [0399c47] MT#55283 parse a=label
-  * [6a7c9c2] MT#55283 tests for I021f44ba2
-  * [45c7ca2] MT#55283 add missing lock for subscribe streams
-  * [4dc5090] MT#55283 remove RELEASE_DATE
-  * [f81fd49] MT#55283 add empty .release-version tag file
-  * [23bc4aa] MT#55283 use .release-version info while building
-  * [35674a2] MT#55283 honour .release-version also for .ko
-  * [22c7359] MT#55283 improve asymmetric codec logic
-  * [a99be15] MT#55283 test for Ie401db500
-  * [bf151a4] MT#55283 fix refcount release
-  * [3d3cef9] MT#55283 improve version handling
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 08 Apr 2026 11:06:13 +0200
 
-  [ Sean Ferguson ]
-  * [187b3ff] MT#55283 Fix segfault in play media with record-egress enabled
-  * [fcb91a9] MT#55283 Fix recording-file parameter ignores for pcap recording method
+ngcp-rtpengine (14.2.1.0+0~mr14.2.1.0) unstable; urgency=medium
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Wed, 25 Mar 2026 15:35:41 +0100
+  [ Guillem Jover ]
+  * [59b859a] MT#62763 perl: Do not mix low and high boolean operators
+  * [061b556] MT#62763 Fix pycodestyle issues
 
-ngcp-rtpengine (14.1.1.3+0~mr14.1.1.3) unstable; urgency=medium
-
-  [ Richard Fuchs ]
-  * [7eaec1f] MT#55283 fix buffer merge logic
-  * [eac0b48] MT#55283 facilitate media reuse for updated subs
-  * [7ca05e2] MT#55283 tests for I410c6af17e
-  * [5b104a2] MT#55283 fix incorrect substituted RPC URL
-  * [1de1f41] MT#55283 fix stream close race condition
-
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 12 Mar 2026 13:12:35 +0100
-
-ngcp-rtpengine (14.1.1.2+0~mr14.1.1.2) unstable; urgency=medium
-
-  [ Orgad Shaneh ]
-  * [3c49c4d] MT#55283 Add g729 package to docker build
-
-  [ Richard Fuchs ]
-  * [28d883e] MT#55283 allow null media_id
-  * [400474e] MT#55283 split out media_gen_media_id
-  * [876687b] MT#55283 don't look up dst media by src media_id
-  * [9ff9f9e] MT#55283 don't copy media_id from src to dst
-  * [4bc1e9a] MT#55283 add test for a=mid collision
-  * [162d306] MT#55283 update memory arena logic
-  * [f445df6] MT#55283 duplicate cache PTs into cache arena
-
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Fri, 20 Feb 2026 13:38:25 +0100
-
-ngcp-rtpengine (14.1.1.1+0~mr14.1.1.1) unstable; urgency=medium
+  [ Denys Pozniak ]
+  * [1542f8f] MT#55283 Add no-tls-id flag to disable a=tls-id SDP attribute generation
 
   [ Tom Briden ]
-  * [d85ab0f] MT#55283 streambuf: check pointer isn't NULL before trying to free it
+  * [4c8e226] MT#55283 streambuf: check pointer isn't NULL before trying to free it
+  * [92da915] MT#55283 recording: align metafile cursor with parsed metadata bytes
 
   [ Richard Fuchs ]
-  * [6e2630c] MT#55283 fix handing of sub-ans with extra media
+  * [e015250] MT#55283 fix handing of sub-ans with extra media
+  * [43c3b10] MT#55283 add test for I35761075c2
+  * [a6f2039] MT#55283 add more iqueue methods
+  * [cdba96c] MT#55283 switch subscriptions to intrusive list
+  * [a255e84] MT#55283 be more selective for sub unkernel
+  * [62f5076] MT#55283 save per-media stream_params
+  * [764368c] MT#55283 subscribe requests per media
+  * [027768f] MT#55283 combine sub-ans logic
+  * [c576286] MT#55283 remove redundant loop
+  * [ba8c0fa] MT#55283 allow null media_id
+  * [bc85945] MT#55283 split out media_gen_media_id
+  * [05268aa] MT#55283 don't look up dst media by src media_id
+  * [0b82e17] MT#55283 don't copy media_id from src to dst
+  * [8f0af25] MT#55283 add test for a=mid collision
+  * [4ea7873] MT#55283 update memory arena logic
+  * [ce02900] MT#55283 duplicate cache PTs into cache arena
+  * [23203d9] MT#55283 add some const qualifiers
+  * [cfe9a58] MT#55283 extend "answer only" logic
+  * [8a54eb9] MT#55283 tests for I7e2efc4347
+  * [1469e06] MT#55283 also use offered_codecs for the answerer
+  * [22a567b] MT#55283 tests for I1f9a15763
+  * [f332066] MT#55283 some more tests
+  * [cb3edfb] MT#55283 modernise t_hash_table_iter
+  * [1f7d9e5] MT#55283 improvements for clang
+  * [5926aac] MT#55283 combine identical HT types
+  * [8866c42] MT#55283 extend arena strcpy/ref usage
+  * [f307c32] MT#55283 fix buffer merge logic
+  * [68c6bf6] MT#55283 update GH build actions
+  * [2ab345c] MT#55283 move call components into arena
+  * [76d5e6d] MT#55283 support from-tag aliases
+  * [b9c24cb] MT#55283 rename macro
+  * [6a7cba0] MT#55283 simplify macro
+  * [c27ecf4] MT#55283 facilitate media reuse for updated subs
+  * [14fbc4f] MT#55283 tests for I410c6af17e
+  * [d2f7291] MT#55283 honour RPC callback also for final t/out
+  * [c2f71fa] MT#55283 add RPC URL to logging
+  * [db1307d] MT#55283 fix incorrect substituted RPC URL
+  * [9a3f33a] MT#55283 fix stream close race condition
+  * [b7dbc4b] MT#55283 rework info printing for sub-req
+  * [0f7774d] MT#55283 set media label only for out direction
+  * [9a65ab0] MT#55283 parse a=label
+  * [63a1c8e] MT#55283 tests for I021f44ba2
+  * [d8915ab] MT#55283 rename SDP origin fields
+  * [e948e5a] MT#55283 move setting sdp_orig_out
+  * [52b19f4] MT#55283 decouple SDP origin settings
+  * [aa5413d] MT#55283 remove RELEASE_DATE
+  * [12f935d] MT#55283 support bidirectional publish
+  * [4d417cd] MT#55283 add a/a/c flag to client script
+  * [e519ef4] MT#55283 add missing lock for subscribe streams
+  * [f2d34f3] MT#55283 add empty .release-version tag file
+  * [33bcd6a] MT#55283 use .release-version info while building
+  * [02916e7] MT#55283 honour .release-version also for .ko
+  * [502e0b7] MT#55283 improve asymmetric codec logic
+  * [24d033d] MT#55283 test for Ie401db500
+  * [14769ec] MT#55283 fix refcount release
+  * [7e6c2c3] MT#55283 improve version handling
+  * [11dea69] MT#55283 make eof flag atomic
+  * [ff0cdf8] MT#55283 store ref to stream object in priv data
+  * [3536c4a] MT#55283 support anonymous publish
+  * [50874b2] MT#55283 amend publish docs
+  * [5a88605] MT#55283 document directional flag
+  * [62ac250] MT#55283 remove privacy markers from CLI
+  * [59432f0] MT#55283 add aliases to output
+  * [0a9e85e] MT#55283 refactor update_all functions
+  * [fd48c1f] MT#55283 move type definition
+  * [b157683] MT#55283 move enabling of audio player
+  * [f6a5087] MT#55283 fuller sub update
+  * [e59ee48] MT#55283 update unsubscribed subs as well
+  * [c17a48d] MT#55283 annotate functions & const qualify
+  * [14dde79] MT#55283 better tolerate flags parsing
+  * [b89f1f5] MT#55283 fix test return value
+  * [07c0613] MT#55283 refactor c_s_synth
+  * [b83f520] MT#55283 add alternative spellings
+  * [dd3b4ea] MT#55283 handle possible null
+  * [b121f38] MT#55283 refactor c_s_transcode
+  * [320b293] MT#55283 add "create" method
+  * [4aaa498] MT#55283 docs for "create"
+  * [812bf1a] MT#55283 tests for "create"
+  * [61c4cf8] MT#55283 add new connect options
+  * [dfa161c] MT#55283 docs for Ic175e5d7cd
+  * [ef817fc] MT#55283 support individual unsubscribe action
+  * [b170b2a] MT#55283 add audio-player alternative spelling
+  * [fd992d5] MT#55283 support bidirectional unsubscribe
+  * [3fb608b] MT#55283 fuller init of subs on connect
+  * [e1f5341] MT#55283 extended connect tests
+  * [959bd66] MT#55283 switch from off_t to size_t
+  * [a5d067f] MT#55283 use medias_q instead of subscriptions
+  * [9491a81] MT#55283 simplify call2_get
+  * [0efd1b1] MT#55283 rename media_match
+  * [19e2aa2] MT#55283 extended "connect" matching
+  * [3a92294] MT#55283 tests for If751f1373
+  * [896a34f] MT#55283 docs for If751f137
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 17 Feb 2026 09:11:17 +0100
+  [ Orgad Shaneh ]
+  * [c40357c] MT#55283 Add g729 package to docker build
 
-ngcp-rtpengine (14.1.1.0+0~mr14.1.1.0) unstable; urgency=medium
+  [ Hossein Yavari ]
+  * [0b72687] MT#55283 Add configurable HTTP idle (keepalive) timeout
+
+  [ Michael Prokop ]
+  * [e9fc1b1] MT#55283 GH: automate GitHub releases for mr* tags, build Debian packages for PRs + update to trixie
+
+  [ Morten Tryfoss ]
+  * [14919df] MT#55283 Make sure modprobe params are set for kernel module when using systemd, the same way as done in init.d scripts.
+
+  [ Nikolay Feshenko ]
+  * [352bda7] MT#55283 add inject start/stop commands for one-way audio injection
+
+  [ Sean Ferguson ]
+  * [ff07591] MT#55283 Fix segfault in play media with record-egress enabled
+  * [b916bdc] MT#55283 Fix recording-file parameter ignores for pcap recording method
+
+  [ Andrew Yager ]
+  * [b1aec46] MT#55283 kernel-module: detect nft_expr_ops.validate signature via compile test
+
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Tue, 07 Apr 2026 12:58:47 +0200
+
+ngcp-rtpengine (14.2.0.0+0~mr14.2.0.0) unstable; urgency=medium
 
   [ Richard Fuchs ]
   * [15effb7] MT#55283 type-safe thread helpers
@@ -323,7 +802,7 @@ ngcp-rtpengine (14.1.1.0+0~mr14.1.1.0) unstable; urgency=medium
   [ fergusean ]
   * [256ad7b] MT#55283 Fix "maximum" typo
 
- -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 05 Feb 2026 10:24:35 +0100
+ -- Sipwise Jenkins Builder <jenkins@sipwise.com>  Thu, 05 Feb 2026 10:24:45 +0100
 
 ngcp-rtpengine (14.1.0.0+0~mr14.1.0.0) unstable; urgency=medium
 

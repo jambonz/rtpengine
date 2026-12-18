@@ -192,7 +192,7 @@ static str call_update_lookup_udp(char **out, enum ng_opmode opmode, const char*
 
 	updated_created_from(c, addr);
 
-	if (call_get_mono_dialogue(monologues, c, &fromtag, &totag, NULL, NULL))
+	if (call_get_mono_dialogue(monologues, c, &fromtag, &totag, NULL, NULL, NULL))
 		goto ml_fail;
 
 	struct call_monologue *from_ml = monologues[0];
@@ -355,7 +355,7 @@ static str call_request_lookup_tcp(char **out, enum ng_opmode opmode) {
 		str_swap(&fromtag, &totag);
 	}
 
-	if (call_get_mono_dialogue(monologues, c, &fromtag, &totag, NULL, NULL)) {
+	if (call_get_mono_dialogue(monologues, c, &fromtag, &totag, NULL, NULL, NULL)) {
 		ilog(LOG_WARNING, "Invalid dialogue association");
 		goto out2;
 	}
@@ -870,6 +870,32 @@ static void call_ng_flags_bundle(str *s, unsigned int idx, helper_arg arg) {
 	}
 }
 
+static void call_ng_flags_dtls(str *s, unsigned int idx, sdp_ng_flags *out) {
+	switch (__csh_lookup(s)) {
+		case CSH_LOOKUP("passive"):
+			if (out->opmode == OP_ANSWER)
+				ilog(LOG_NOTICE, "Ignoring DTLS=passive flag in answer as it is too late");
+			else
+				out->dtls_passive = true;
+			break;
+		case CSH_LOOKUP("active"):
+			if (out->opmode == OP_ANSWER)
+				ilog(LOG_NOTICE, "Ignoring DTLS=active flag in answer as it is too late");
+			else
+				out->dtls_passive = false;
+			break;
+		case CSH_LOOKUP("no"):
+		case CSH_LOOKUP("off"):
+		case CSH_LOOKUP("disabled"):
+		case CSH_LOOKUP("disable"):
+			out->dtls_off = true;
+			break;
+		default:
+			ilog(LOG_WARN, "Unknown 'DTLS' flag encountered: '" STR_FORMAT "'",
+					STR_FMT(s));
+	}
+}
+
 static void call_ng_flags_moh(const ng_parser_t *parser, str *key, parser_arg value, helper_arg arg) {
 	sdp_ng_flags *out = arg.flags;
 	switch (__csh_lookup(key)) {
@@ -1110,6 +1136,9 @@ void call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("player"):
 			out->audio_player = AP_TRANSCODING;
 			break;
+		case CSH_LOOKUP("bidirectional"):
+			out->bidirectional = true;
+			break;
 		case CSH_LOOKUP("block-dtmf"):
 		case CSH_LOOKUP("block-DTMF"):
 		case CSH_LOOKUP("block dtmf"):
@@ -1158,6 +1187,9 @@ void call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 			break;
 		case CSH_LOOKUP("fatal"):
 			out->fatal = true;
+			break;
+		case CSH_LOOKUP("fast"):
+			out->fast = true;
 			break;
 		case CSH_LOOKUP("fragment"):
 			out->fragment = true;
@@ -1254,6 +1286,10 @@ void call_ng_flags_flags(str *s, unsigned int idx, helper_arg arg) {
 		case CSH_LOOKUP("no rtcp attribute"):
 		case CSH_LOOKUP("no RTCP attribute"):
 			out->no_rtcp_attr = true;
+			break;
+		case CSH_LOOKUP("no-tls-id"):
+		case CSH_LOOKUP("no tls id"):
+			out->no_tls_id = true;
 			break;
 		case CSH_LOOKUP("no-jitter-buffer"):
 		case CSH_LOOKUP("no jitter buffer"):
@@ -1473,7 +1509,6 @@ void call_ng_flags_init(sdp_ng_flags *out, enum ng_opmode opmode) {
 
 	out->trust_address = trust_address_def;
 	out->dtls_passive = dtls_passive_def;
-	out->dtls_reverse_passive = dtls_passive_def;
 	out->el_option = rtpe_config.endpoint_learning;
 	out->tos = 256;
 	out->delay_buffer = -1;
@@ -1688,6 +1723,16 @@ static void call_ng_codec(const ng_parser_t *parser, str *key, parser_arg value,
 }
 
 static void call_ng_codec_iter(const ng_parser_t *parser, parser_arg item, struct ng_media *media) {
+	// we support two types here:
+	// the "transform" method supplies an extended list of codecs, as a list of dicts
+	// the "create" method uses a list of strings, similar to codec->offer
+	if (!parser->is_dict(item)) {
+		str s;
+		parser->get_str(item, &s);
+		call_ng_flags_esc_str_list(&s, 0, &media->codec_list);
+		return;
+	}
+
 	__auto_type codec = g_new0(struct ng_codec, 1);
 	t_queue_push_tail(&media->codecs, codec);
 
@@ -1725,6 +1770,7 @@ static void call_ng_media(const ng_parser_t *parser, str *key, parser_arg value,
 	parser->get_str(value, &s);
 	switch (__csh_lookup(key)) {
 		case CSH_LOOKUP("codec"):
+		case CSH_LOOKUP("codecs"):
 			parser->list_iter(parser, value, NULL, call_ng_codec_iter, media);
 			break;
 		case CSH_LOOKUP("destination"):
@@ -1795,7 +1841,28 @@ void call_ng_main_flags(const ng_parser_t *parser, str *key, parser_arg value, h
 							STR_FMT(&s));
 			}
 			break;
+		case CSH_LOOKUP("alias-key"):
+			switch (__csh_lookup_n(1, &s)) {
+				case CSH_LOOKUP_N(1, "none"):
+				case CSH_LOOKUP_N(1, "off"):
+				case CSH_LOOKUP_N(1, "no"):
+					out->alias_key = AK_NONE;
+					break;
+				case CSH_LOOKUP_N(1, "sdp"):
+				case CSH_LOOKUP_N(1, "SDP"):
+					out->alias_key = AK_SDP;
+					break;
+				case CSH_LOOKUP_N(1, "address"):
+				case CSH_LOOKUP_N(1, "endpoint"):
+					out->alias_key = AK_ADDRESS;
+					break;
+				default:
+					ilog(LOG_WARN, "Unknown 'alias-key' flag encountered: '" STR_FORMAT "'",
+							STR_FMT(&s));
+			}
+			break;
 		case CSH_LOOKUP("audio-player"):
+		case CSH_LOOKUP("audio player"):
 		case CSH_LOOKUP("player"):
 			switch (__csh_lookup_n(1, &s)) {
 				case CSH_LOOKUP_N(1, "default"):
@@ -1877,45 +1944,14 @@ void call_ng_main_flags(const ng_parser_t *parser, str *key, parser_arg value, h
 			break;
 		case CSH_LOOKUP("DTLS"):
 		case CSH_LOOKUP("dtls"):
-			switch (__csh_lookup_n(1, &s)) {
-				case CSH_LOOKUP_N(1, "passive"):
-					out->dtls_passive = true;
-					break;
-				case CSH_LOOKUP_N(1, "active"):
-					out->dtls_passive = 0;
-					break;
-				case CSH_LOOKUP_N(1, "no"):
-				case CSH_LOOKUP_N(1, "off"):
-				case CSH_LOOKUP_N(1, "disabled"):
-				case CSH_LOOKUP_N(1, "disable"):
-					out->dtls_off = true;
-					break;
-				default:
-					ilog(LOG_WARN, "Unknown 'DTLS' flag encountered: '" STR_FORMAT "'",
-							STR_FMT(&s));
-			}
-			break;
+		case CSH_LOOKUP("DTLS-reverse"):
+		case CSH_LOOKUP("dtls-reverse"):
+			return call_ng_flags_str_list(parser, value, call_ng_flags_dtls, out);
 		case CSH_LOOKUP("DTLS fingerprint"):
 		case CSH_LOOKUP("DTLS-fingerprint"):
 		case CSH_LOOKUP("dtls fingerprint"):
 		case CSH_LOOKUP("dtls-fingerprint"):
 			out->dtls_fingerprint = s;
-			break;
-		case CSH_LOOKUP("DTLS-reverse"):
-		case CSH_LOOKUP("dtls-reverse"):
-		case CSH_LOOKUP("DTLS reverse"):
-		case CSH_LOOKUP("dtls reverse"):
-			switch (__csh_lookup_n(1, &s)) {
-				case CSH_LOOKUP_N(1, "passive"):
-					out->dtls_reverse_passive = true;
-					break;
-				case CSH_LOOKUP_N(1, "active"):
-					out->dtls_reverse_passive = 0;
-					break;
-				default:
-					ilog(LOG_WARN, "Unknown 'DTLS-reverse' flag encountered: '" STR_FORMAT "'",
-							STR_FMT(&s));
-			}
 			break;
 		case CSH_LOOKUP("DTMF-delay"):
 		case CSH_LOOKUP("DTMF delay"):
@@ -2073,6 +2109,7 @@ void call_ng_main_flags(const ng_parser_t *parser, str *key, parser_arg value, h
 				ilog(LOG_WARN, "Could not parse 'media-address'");
 			break;
 		case CSH_LOOKUP("media"):
+		case CSH_LOOKUP("medias"):
 			parser->list_iter(parser, value, NULL, call_ng_media_iter, out);
 			break;
 		case CSH_LOOKUP("media echo"):
@@ -2465,6 +2502,7 @@ static void ng_codecs_free(struct ng_codec *c) {
 
 static void ng_media_free(struct ng_media *m) {
 	t_queue_clear_full(&m->codecs, ng_codecs_free);
+	t_queue_clear_full(&m->codec_list, str_free);
 	g_free(m);
 }
 
@@ -2542,13 +2580,6 @@ static enum load_limit_reasons call_offer_session_limit(void) {
 }
 
 
-void save_last_sdp(struct call_monologue *ml, str *sdp, sdp_sessions_q *parsed, sdp_streams_q *streams) {
-	sdp_streams_clear(&ml->last_in_sdp_streams);
-	ml->last_in_sdp_streams = *streams;
-	t_queue_init(streams);
-}
-
-
 static enum basic_errors call_ng_basic_checks(sdp_ng_flags *flags)
 {
 	if (!flags->sdp.s)
@@ -2591,7 +2622,7 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char* addr)
 	g_auto(sdp_sessions_q) parsed = TYPED_GQUEUE_INIT;
 	g_auto(sdp_streams_q) streams = TYPED_GQUEUE_INIT;
 	g_autoptr(call_t) call = NULL;
-	struct call_monologue * monologues[2];
+	struct call_monologue *monologues[2];
 	int ret;
 	g_auto(sdp_ng_flags) flags;
 	parser_arg output = ctx->resp;
@@ -2662,7 +2693,8 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char* addr)
 
 	errstr = "Invalid dialogue association";
 	if (call_get_mono_dialogue(monologues, call, &flags.from_tag, &flags.to_tag,
-			flags.via_branch.s ? &flags.via_branch : NULL, &flags)) {
+			flags.via_branch.s ? &flags.via_branch : NULL, &flags,
+			streams.length ? &streams.head->data->rtp_endpoint : NULL)) {
 		goto out;
 	}
 
@@ -2683,7 +2715,13 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char* addr)
 	}
 
 	if (flags.block_dtmf)
-		call_set_dtmf_block(call, monologues[0], &flags);
+		call_set_dtmf_block(call, from_ml, &flags);
+
+	if (flags.alias_key == AK_SDP)
+		t_hash_table_insert(call->sdps, call_str_dup(&sdp), from_ml);
+	else if (flags.alias_key == AK_ADDRESS && streams.length && streams.head->data->rtp_endpoint.port)
+		t_hash_table_insert(call->endpoints, memory_arena_objdup(streams.head->data->rtp_endpoint),
+				from_ml);
 
 	struct recording *recording = NULL;
 
@@ -2706,7 +2744,6 @@ static const char *call_offer_answer_ng(ng_command_ctx_t *ctx, const char* addr)
 		/* if all fine, prepare an outer sdp and save it */
 		if (sdp_create(&sdp_out, to_ml, &flags)) {
 			/* TODO: should we save sdp_out? */
-			save_last_sdp(from_ml, &sdp, &parsed, &streams);
 			ret = 0;
 		}
 		else
@@ -2782,7 +2819,8 @@ const char *call_delete_ng(ng_command_ctx_t *ctx) {
 	if (call_delete_branch(c, &rtpp_flags.via_branch,
 				&rtpp_flags.from_tag,
 				(rtpp_flags.to_tag_flag ? &rtpp_flags.to_tag : NULL),
-				ctx, rtpp_flags.delete_delay))
+				ctx, rtpp_flags.delete_delay,
+				!rtpp_flags.fast))
 	{
 		goto err;
 	}
@@ -3000,11 +3038,7 @@ static void ng_stats_monologue(ng_command_ctx_t *ctx, parser_arg dict, const str
 		if (!media)
 			continue;
 
-		for (__auto_type subscription = media->media_subscriptions.head;
-				subscription;
-				subscription = subscription->next)
-		{
-			struct media_subscription * ms = subscription->data;
+		IQUEUE_FOREACH(&media->media_subscriptions, ms) {
 			if (!g_queue_find(&mls_subscriptions, ms->monologue)) {
 				parser_arg sub1 = parser->list_add_dict(b_subscriptions);
 				parser->dict_add_str(sub1, "tag", &ms->monologue->tag);
@@ -3012,11 +3046,7 @@ static void ng_stats_monologue(ng_command_ctx_t *ctx, parser_arg dict, const str
 				g_queue_push_tail(&mls_subscriptions, ms->monologue);
 			}
 		}
-		for (__auto_type subscriber = media->media_subscribers.head;
-				subscriber;
-				subscriber = subscriber->next)
-		{
-			struct media_subscription * ms = subscriber->data;
+		IQUEUE_FOREACH(&media->media_subscribers, ms) {
 			if (!g_queue_find(&mls_subscribers, ms->monologue)) {
 				parser_arg sub1 = parser->list_add_dict(b_subscribers);
 				parser->dict_add_str(sub1, "tag", &ms->monologue->tag);
@@ -3129,6 +3159,9 @@ static void ng_stats_ssrc_1(const ng_parser_t *parser, parser_arg ent, struct ss
 static void ng_stats_ssrc(const ng_parser_t *parser, parser_arg dict, parser_arg list,
 		const struct ssrc_hash *ht)
 {
+	if (rtpe_config.ssrc_reporting == SRP_NONE)
+		return;
+
 	for (GList *l = ht->nq.head; l; l = l->next) {
 		struct ssrc_entry_call *se = l->data;
 		char tmp[12];
@@ -3138,7 +3171,8 @@ static void ng_stats_ssrc(const ng_parser_t *parser, parser_arg dict, parser_arg
 
 		parser->dict_add_int(ent, "SSRC", se->h.ssrc);
 
-		ng_stats_ssrc_1(parser, ent, se);
+		if ((rtpe_config.ssrc_reporting & 0x2) == 0)
+			ng_stats_ssrc_1(parser, ent, se);
 
 		if (dict.gen && !parser->dict_contains(dict, tmp)) {
 			ent = parser->dict_add_dict_dup(dict, tmp);
@@ -3177,7 +3211,9 @@ void ng_call_stats(ng_command_ctx_t *ctx, call_t *call, const str *fromtag, cons
 	if (call->metadata.s)
 		parser->dict_add_str(ctx->resp, "metadata", &call->metadata);
 
-	ssrc = parser->dict_add_dict(ctx->resp, "SSRC");
+	if ((rtpe_config.ssrc_reporting & 0x1) == 0)
+		ssrc = parser->dict_add_dict(ctx->resp, "SSRC");
+
 	tags = parser->dict_add_dict(ctx->resp, "tags");
 
 stats:
@@ -3200,11 +3236,7 @@ stats:
 				if (!media)
 					continue;
 
-				for (__auto_type subscription = media->media_subscriptions.head;
-						subscription;
-						subscription = subscription->next)
-				{
-					struct media_subscription * ms = subscription->data;
+				IQUEUE_FOREACH(&media->media_subscriptions, ms) {
 					if (!g_queue_find(&mls, ms->monologue)) {
 						ng_stats_monologue(ctx, tags, ms->monologue, totals, ssrc);
 						g_queue_push_tail(&mls, ms->monologue);
@@ -3229,12 +3261,11 @@ stats:
 }
 
 static void ng_list_calls(ng_command_ctx_t *ctx, parser_arg output, long long int limit) {
-	rtpe_calls_ht_iter iter;
 	const ng_parser_t *parser = ctx->parser_ctx.parser;
 
 	rwlock_lock_r(&rtpe_callhash_lock);
 
-	t_hash_table_iter_init (&iter, rtpe_callhash);
+	__auto_type iter = t_hash_table_iter(rtpe_callhash);
 	str *key;
 	while (limit-- && t_hash_table_iter_next (&iter, &key, NULL)) {
 		parser->list_add_str_dup(output, key);
@@ -3373,7 +3404,7 @@ const char *call_stop_recording_ng(ng_command_ctx_t *ctx) {
 }
 
 
-static const char *media_block_match1(call_t *call, struct call_monologue **monologue,
+static const char *media_match(call_t *call, struct call_monologue **monologue,
 		sdp_ng_flags *flags)
 {
 	if (flags->label.s) {
@@ -3418,6 +3449,7 @@ found:
 		__monologue_unconfirm(*monologue, "media blocking signalling event");
 	return NULL;
 }
+
 static const char *media_block_match(call_t **call, struct call_monologue **monologue,
 		sdp_ng_flags *flags, ng_command_ctx_t *ctx)
 {
@@ -3436,25 +3468,21 @@ static const char *media_block_match(call_t **call, struct call_monologue **mono
 	if (flags->all == ALL_ALL) // explicitly non-directional, so skip the rest
 		return NULL;
 
-	const char *err = media_block_match1(*call, monologue, flags);
+	const char *err = media_match(*call, monologue, flags);
 	if (err)
 		return err;
 
 	// for generic ops, handle set-label here if given
 	if (IS_OP_OTHER(flags->opmode) && flags->set_label.len && *monologue) {
+		t_hash_table_remove((*call)->labels, &(*monologue)->label);
 		(*monologue)->label = call_str_cpy(&flags->set_label);
 		t_hash_table_replace((*call)->labels, &(*monologue)->label, *monologue);
 	}
 
 	return NULL;
 }
-void add_media_to_sub_list(subscription_q *q, struct call_media *media, struct call_monologue *ml) {
-	struct media_subscription *ms = g_new0(__typeof(*ms), 1);
-	ms->media = media;
-	ms->monologue = ml;
-	t_queue_push_tail(q, ms);
-}
-static const char *media_block_match_mult(call_t **call, subscription_q *medias,
+
+static const char *medias_match(call_t **call, medias_q *medias,
 		sdp_ng_flags *flags, ng_command_ctx_t *ctx)
 {
 	call_ng_process_flags(flags, ctx);
@@ -3474,23 +3502,23 @@ static const char *media_block_match_mult(call_t **call, subscription_q *medias,
 
 				continue;
 			}
-			add_media_to_sub_list(medias, media, media->monologue);
+			t_queue_push_tail(medias, media);
 		}
 		return NULL;
 	}
 
 	/* is a single ml given? */
 	struct call_monologue *ml = NULL;
-	const char *err = media_block_match1(*call, &ml, flags);
+	const char *err = media_match(*call, &ml, flags);
 	if (err)
 		return err;
 	if (ml) {
 		for (int i = 0; i < ml->medias->len; i++)
 		{
-			struct call_media * media = ml->medias->pdata[i];
+			struct call_media *media = ml->medias->pdata[i];
 			if (!media)
 				continue;
-			add_media_to_sub_list(medias, media, ml);
+			t_queue_push_tail(medias, media);
 		}
 		return NULL;
 	}
@@ -3504,10 +3532,10 @@ static const char *media_block_match_mult(call_t **call, subscription_q *medias,
 		} else {
 			for (int i = 0; i < mlf->medias->len; i++)
 			{
-				struct call_media * media = mlf->medias->pdata[i];
+				struct call_media *media = mlf->medias->pdata[i];
 				if (!media)
 					continue;
-				add_media_to_sub_list(medias, media, mlf);
+				t_queue_push_tail(medias, media);
 			}
 		}
 	}
@@ -3569,10 +3597,8 @@ const char *call_stop_forwarding_ng(ng_command_ctx_t *ctx) {
 		ilog(LOG_INFO, "Stop forwarding (entire call)");
 		CALL_CLEAR(call, REC_FORWARDING);
 		if (flags.all == ALL_ALL) {
-			for (__auto_type l = call->monologues.head; l; l = l->next) {
-				monologue = l->data;
-				ML_CLEAR(monologue, REC_FORWARDING);
-			}
+			for (__auto_type l = call->monologues.head; l; l = l->next)
+				ML_CLEAR(l->data, REC_FORWARDING);
 		}
 	}
 
@@ -3784,7 +3810,7 @@ static const char *call_block_silence_media(ng_command_ctx_t *ctx, bool on_off, 
 			/* now check if any sink ml media is susbcribed to any of monologue medias */
 			for (int i = 0; i < sink_ml->medias->len; i++)
 			{
-				struct call_media * sink_md = monologue->medias->pdata[i];
+				struct call_media * sink_md = sink_ml->medias->pdata[i];
 				if (!sink_md)
 					continue;
 				for (int j = 0; j < monologue->medias->len; j++)
@@ -3792,16 +3818,16 @@ static const char *call_block_silence_media(ng_command_ctx_t *ctx, bool on_off, 
 					struct call_media * ml_media = monologue->medias->pdata[j];
 					if (!ml_media)
 						continue;
-					subscription_list * ll = t_hash_table_lookup(ml_media->media_subscriptions_ht, sink_md);
+					__auto_type ll = t_hash_table_lookup(ml_media->media_subscriptions_ht, sink_md);
 					if (ll) {
 						found_subscriptions = true;
-						G_STRUCT_MEMBER(bool, &ll->data->attrs, attr_offset) = on_off;
+						G_STRUCT_MEMBER(bool, &ll->attrs, attr_offset) = on_off;
 						ilog(LOG_INFO, "%s directional media flow: "
 								"monologue tag '" STR_FORMAT_M "' -> '" STR_FORMAT_M "' / "
 								"media index '%d' -> '%d'",
 								ucase_verb,
-								STR_FMT_M(&monologue->tag), STR_FMT_M(&ll->data->monologue->tag),
-								ml_media->index, ll->data->media->index);
+								STR_FMT_M(&monologue->tag), STR_FMT_M(&ll->monologue->tag),
+								ml_media->index, ll->media->index);
 					}
 				}
 				sinks = true;
@@ -3817,10 +3843,8 @@ static const char *call_block_silence_media(ng_command_ctx_t *ctx, bool on_off, 
 				if (!ml_media)
 					continue;
 
-				for (__auto_type sub = ml_media->media_subscribers.head; sub; sub = sub->next)
-				{
-					struct media_subscription * ms = sub->data;
-					struct call_media * sub_md = ms->media;
+				IQUEUE_FOREACH(&ml_media->media_subscribers, ms) {
+					struct call_media *sub_md = ms->media;
 
 					if (!sub_md ||
 						(flags.all == ALL_OFFER_ANSWER && !ms->attrs.offer_answer) ||
@@ -3961,6 +3985,8 @@ const char *call_play_media_ng(ng_command_ctx_t *ctx) {
 				.db_id = flags.db_id,
 			);
 
+		ilog(LOG_DEBUG, "Requesting play media");
+
 		err = call_play_media_for_ml(monologue, opts, &flags);
 		if (err)
 			return err;
@@ -3995,6 +4021,9 @@ const char *call_stop_media_ng(ng_command_ctx_t *ctx) {
 
 		if (!monologue->player)
 			return "Not currently playing media";
+
+		if (monologue->player->opts.moh)
+			return "Currently MoH ongoing, ignore stop media.";
 
 		last_frame_pos = call_stop_media_for_ml(monologue);
 	}
@@ -4085,9 +4114,7 @@ found:
 
 			struct call_media * ms_media_sink = NULL;
 
-			for (__auto_type ll = ml_media->media_subscribers.head; ll; ll = ll->next)
-			{
-				struct media_subscription * ms = ll->data;
+			IQUEUE_FOREACH(&ml_media->media_subscribers, ms) {
 				ms_media_sink = ms->media;
 				if (!ms_media_sink || ms_media_sink->type_id != MT_AUDIO)
 					continue;
@@ -4119,11 +4146,17 @@ const char *call_publish_ng(ng_command_ctx_t *ctx, const char *addr) {
 	int ret;
 	const ng_parser_t *parser = ctx->parser_ctx.parser;
 	struct recording *recording = NULL;
+	char rand_call_id[65];
+	char rand_from_tag[65];
 
 	call_ng_process_flags(&flags, ctx);
 
-	if ((ret = call_ng_basic_checks(&flags)) > 0)
-		return _ng_basic_errors[ret];
+	if (!flags.sdp.len)
+		return "No SDP body in message";
+	if (!flags.call_id.len)
+		flags.call_id = STR_LEN(rand_hex_str(rand_call_id, 32), 64);
+	if (!flags.from_tag.len)
+		flags.from_tag = STR_LEN(rand_hex_str(rand_from_tag, 32), 64);
 
 	call = call_get_or_create(&flags.call_id, false);
 
@@ -4155,7 +4188,9 @@ const char *call_publish_ng(ng_command_ctx_t *ctx, const char *addr) {
 	if (!ok)
 		return "Failed to create SDP";
 
-	save_last_sdp(ml, &sdp_in, &parsed, &streams);
+	parser->dict_add_str_dup(ctx->resp, "call-id", &call->callid);
+	parser->dict_add_str_dup(ctx->resp, "from-tag", &ml->tag);
+
 	ctx->ngbuf->sdp_out = sdp_out.s;
 	parser->dict_add_str(ctx->resp, "sdp", &sdp_out);
 
@@ -4177,21 +4212,18 @@ const char *call_subscribe_request_ng(ng_command_ctx_t *ctx) {
 	g_auto(sdp_ng_flags) flags;
 	char rand_buf[65];
 	g_autoptr(call_t) call = NULL;
-	g_auto(subscription_q) srms = TYPED_GQUEUE_INIT;
+	g_auto(medias_q) mq = TYPED_GQUEUE_INIT;
 	g_auto(str) sdp_out = STR_NULL;
 	parser_arg output = ctx->resp;
 	const ng_parser_t *parser = ctx->parser_ctx.parser;
 
 	/* get source monologue */
-	err = media_block_match_mult(&call, &srms, &flags, ctx);
+	err = medias_match(&call, &mq, &flags, ctx);
 	if (err)
 		return err;
 
 	if (flags.sdp.len)
 		ilog(LOG_INFO, "Subscribe-request with SDP received - ignoring SDP");
-
-	if (!srms.length)
-		return "No call participants specified (no medias found)";
 
 	/* the `label=` option was possibly used above to select the from-tag --
 	 * switch it out with `to-label=` or `set-label=` for monologue_subscribe_request
@@ -4210,7 +4242,7 @@ const char *call_subscribe_request_ng(ng_command_ctx_t *ctx) {
 
 	struct call_monologue *dest_ml = call_get_or_create_monologue(call, &flags.to_tag);
 
-	int ret = monologue_subscribe_request(&srms, dest_ml, &flags);
+	int ret = monologue_subscribe_request(&mq, dest_ml, &flags);
 	if (ret)
 		return "Failed to request subscription";
 
@@ -4227,9 +4259,9 @@ const char *call_subscribe_request_ng(ng_command_ctx_t *ctx) {
 	/* add single response ml tag if there's just one, but always add a list
 	 * TODO: deprecate it, since initially added for monologue subscriptions.
 	 */
-	if (srms.length == 1) {
-		struct media_subscription *ms = srms.head->data;
-		struct call_monologue *source_ml = ms->monologue;
+	if (mq.length == 1) {
+		struct call_media *media = mq.head->data;
+		struct call_monologue *source_ml = media->monologue;
 		parser->dict_add_str_dup(output, "from-tag", &source_ml->tag);
 	}
 	parser_arg tag_medias = {0}, media_labels = {0};
@@ -4248,7 +4280,7 @@ const char *call_subscribe_request_ng(ng_command_ctx_t *ctx) {
 		if (!dest_media->media_subscriptions.length)
 			continue;
 
-		struct call_media *source_media = dest_media->media_subscriptions.head->data->media;
+		struct call_media *source_media = dest_media->media_subscriptions.head->media;
 		struct call_monologue *source_ml = source_media->monologue;
 
 		parser->list_add_str_dup(from_list, &source_ml->tag);
@@ -4306,7 +4338,12 @@ const char *call_subscribe_answer_ng(ng_command_ctx_t *ctx) {
 	if (!call)
 		return "Unknown call-ID";
 
-	if (!sdp_parse(&flags.sdp, &parsed, &flags))
+	if (!flags.sdp.len)
+		return "No SDP body in message";
+
+	// Stream parameters retain slices of this SDP after the NG request is released.
+	str sdp_in = call_str_cpy(&flags.sdp);
+	if (!sdp_parse(&sdp_in, &parsed, &flags))
 		return "Failed to parse SDP";
 
 	if (!sdp_streams(&parsed, &streams, &flags))
@@ -4351,11 +4388,19 @@ const char *call_unsubscribe_ng(ng_command_ctx_t *ctx) {
 		return "No to-tag in message";
 
 	// get destination monologue
-	struct call_monologue *dest_ml = call_get_or_create_monologue(call, &flags.to_tag);
+	struct call_monologue *dest_ml = call_get_monologue(call, &flags.to_tag);
 	if (!dest_ml)
 		return "To-tag not found";
 
-	int ret = monologue_unsubscribe(dest_ml, &flags);
+	// get optional source monologue
+	struct call_monologue *src_ml = NULL;
+	if (flags.directional && flags.from_tag.len) {
+		src_ml = call_get_monologue(call, &flags.from_tag);
+		if (!src_ml)
+			return "From-tag not found";
+	}
+
+	int ret = monologue_unsubscribe(dest_ml, src_ml, &flags);
 	if (ret)
 		return "Failed to unsubscribe";
 
@@ -4364,51 +4409,102 @@ const char *call_unsubscribe_ng(ng_command_ctx_t *ctx) {
 	return NULL;
 }
 
+static const char *call_inject_ng(ng_command_ctx_t *ctx, bool start) {
+	g_auto(sdp_ng_flags) flags;
+	g_autoptr(call_t) call = NULL;
+	g_autoptr(call_t) call2 = NULL;
+	parser_arg input = ctx->req;
+	const ng_parser_t *parser = ctx->parser_ctx.parser;
+
+	call_ng_process_flags(&flags, ctx);
+
+	str source_call_id = STR_NULL;
+	str source_tag = STR_NULL;
+
+	if (!flags.call_id.s)
+		return "No call-id in message";
+	if (!flags.to_tag.s)
+		return "No to-tag in message";
+
+	parser->dict_get_str(input, "source-tag", &source_tag);
+	if (!source_tag.s)
+		return "No source-tag in message";
+
+	if (!parser->dict_get_str(input, "source-call-id", &source_call_id))
+		source_call_id = flags.call_id;
+
+	call = call_get(&flags.call_id);
+	if (!call)
+		return "Unknown call-ID";
+
+	call2 = call_get2(call, &source_call_id);
+	if (!call2)
+		return "Unknown source call-ID";
+
+	struct call_monologue *dst_ml = call_get_monologue(call, &flags.to_tag);
+	if (!dst_ml)
+		return "To-tag not found";
+
+	struct call_monologue *src_ml = call_get_monologue(call2 ?: call, &source_tag);
+	if (!src_ml)
+		return "Source-tag not found";
+
+	if (src_ml == dst_ml)
+		return "Trying to inject to self";
+
+	if (!call_merge(call, call2))
+		return "Failed to merge two calls into one";
+	call2 = NULL;
+
+	int ret = start
+		? monologue_inject_start(src_ml, dst_ml, &flags)
+		: monologue_inject_stop(src_ml, dst_ml, &flags);
+	if (ret)
+		return start ? "Failed to start inject" : "Failed to stop inject";
+
+	call_unlock_release_update(&call);
+	return NULL;
+}
+
+const char *call_inject_start_ng(ng_command_ctx_t *ctx) {
+	return call_inject_ng(ctx, true);
+}
+
+const char *call_inject_stop_ng(ng_command_ctx_t *ctx) {
+	return call_inject_ng(ctx, false);
+}
+
 
 const char *call_connect_ng(ng_command_ctx_t *ctx) {
 	g_auto(sdp_ng_flags) flags;
 	g_autoptr(call_t) call = NULL;
 	g_autoptr(call_t) call2 = NULL;
+	g_auto(medias_q) medias = TYPED_GQUEUE_INIT;
 
-	call_ng_process_flags(&flags, ctx);
+	const char *err = medias_match(&call, &medias, &flags, ctx);
+	if (err)
+		return err;
 
-	if (!flags.call_id.s)
-		return "No call-id in message";
-	if (!flags.from_tag.s)
-		return "No from-tag in message";
 	if (!flags.to_tag.s)
 		return "No to-tag in message";
 
-	if (flags.to_call_id.s) {
-		call_get2_ret_t ret = call_get2(&call, &call2, &flags.call_id, &flags.to_call_id);
-		if (ret == CG2_NF1)
-			return "Unknown call-ID";
-		if (ret == CG2_NF2)
+	if (flags.to_call_id.len) {
+		call2 = call_get2(call, &flags.to_call_id);
+		if (!call2)
 			return "Unknown to-tag call-ID";
 	}
-	else {
-		call = call_get(&flags.call_id);
-		if (!call)
-			return "Unknown call-ID";
-	}
+	else
+		call2 = obj_get(call);
 
-	struct call_monologue *src_ml = call_get_or_create_monologue(call, &flags.from_tag);
-	if (!src_ml)
-		return "From-tag not found";
-
-	struct call_monologue *dest_ml = call_get_or_create_monologue(call2 ?: call, &flags.to_tag);
+	struct call_monologue *dest_ml = call_get_or_create_monologue(call2, &flags.to_tag);
 	if (!dest_ml)
 		return "To-tag not found";
 
-	if (src_ml == dest_ml)
-		return "Trying to connect to self"; // XXX should this be allowed?
+	if (!call_merge(call, call2))
+		return "Failed to merge two calls into one (tag collision)";
+	call2 = NULL; // reference released
 
-	if (call2) {
-		if (!call_merge(call, &call2))
-			return "Failed to merge two calls into one";
-	}
-
-	dialogue_connect(src_ml, dest_ml, &flags);
+	dialogue_connect(&medias, dest_ml, &flags);
 
 	call_unlock_release_update(&call);
 
@@ -4497,6 +4593,79 @@ const char *call_transform_ng(ng_command_ctx_t *ctx) {
 	return NULL;
 }
 
+const char *call_create_ng(ng_command_ctx_t *ctx) {
+	g_auto(sdp_ng_flags) flags;
+	g_autoptr(call_t) call = NULL;
+	char rand_call_id[65];
+	char rand_from_tag[65];
+	g_auto(str) sdp = STR_NULL;
+
+	call_ng_process_flags(&flags, ctx);
+
+	if (!flags.call_id.len)
+		flags.call_id = STR_LEN(rand_hex_str(rand_call_id, 32), 64);
+	if (!flags.from_tag.len)
+		flags.from_tag = STR_LEN(rand_hex_str(rand_from_tag, 32), 64);
+
+	call = call_get_or_create(&flags.call_id, false);
+	struct call_monologue *ml = call_get_or_create_monologue(call, &flags.from_tag);
+	if (!monologue_call_create(ml, &flags))
+		return "failed to set up call/monologue";
+
+	if (!sdp_create(&sdp, ml, &flags))
+		return "failed to create SDP";
+
+	const ng_parser_t *parser = ctx->parser_ctx.parser;
+	parser->dict_add_str_dup(ctx->resp, "call-id", &call->callid);
+	parser->dict_add_str_dup(ctx->resp, "from-tag", &ml->tag);
+
+	ctx->ngbuf->sdp_out = sdp.s;
+	parser->dict_add_str_dup(ctx->resp, "sdp", &sdp);
+	sdp = STR_NULL; // ownership passed to output
+
+	call_unlock_release_update(&call);
+	return NULL;
+}
+
+
+const char *call_create_answer_ng(ng_command_ctx_t *ctx) {
+	g_auto(sdp_ng_flags) flags;
+	g_autoptr(call_t) call = NULL;
+	g_auto(sdp_sessions_q) parsed = TYPED_GQUEUE_INIT;
+	g_auto(sdp_streams_q) streams = TYPED_GQUEUE_INIT;
+
+	call_ng_process_flags(&flags, ctx);
+
+	enum basic_errors ret;
+	if ((ret = call_ng_basic_checks(&flags)) > 0)
+		return _ng_basic_errors[ret];
+
+	call = call_get(&flags.call_id);
+	if (!call)
+		return "unknown call-ID";
+
+	// Stream parameters retain slices of this SDP after the NG request is released.
+	str sdp_in = call_str_cpy(&flags.sdp);
+	if (!sdp_parse(&sdp_in, &parsed, &flags))
+		return "Failed to parse SDP";
+
+	if (!sdp_streams(&parsed, &streams, &flags))
+		return "Incomplete SDP specification";
+
+	if (trickle_ice_update(ctx->ngbuf, call, &flags, &streams))
+		return NULL;
+
+	struct call_monologue *ml = call_get_monologue(call, &flags.from_tag);
+	if (!ml)
+		return "from-tag not found";
+
+	if (!monologue_call_create_answer(ml, &flags, &streams))
+		return "failed to perform answer";
+
+	call_unlock_release_update(&call);
+	return NULL;
+}
+
 
 void call_interfaces_free(void) {
 	if (info_re) {
@@ -4516,8 +4685,7 @@ static void parse_templates(charp_ht templates) {
 	if (!t_hash_table_is_set(templates))
 		return;
 
-	charp_ht_iter iter;
-	t_hash_table_iter_init(&iter, templates);
+	__auto_type iter = t_hash_table_iter(templates);
 	char *keyp, *valuep;
 	while (t_hash_table_iter_next(&iter, &keyp, &valuep)) {
 		char *key = keyp;

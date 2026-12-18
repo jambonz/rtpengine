@@ -191,8 +191,7 @@ GString *print_graphite_data(void) {
 	int last_tv_sec = rtpe_now / 1000000 - 1;
 	unsigned int idx = last_tv_sec & 1;
 
-	codec_stats_ht_iter iter;
-	t_hash_table_iter_init(&iter, rtpe_codec_stats);
+	__auto_type iter = t_hash_table_iter(rtpe_codec_stats);
 	char *chain;
 	struct codec_stats *stats_entry;
 	while (t_hash_table_iter_next(&iter, &chain, &stats_entry)) {
@@ -291,9 +290,11 @@ static void graphite_loop_run(endpoint_t *graphite_ep, int64_t microseconds) {
 				return;
 			}
 			rc = socket_error(&graphite_sock);
-			if (rc < 0) ilog(LOG_ERROR,"getsockopt failure.");
-			if (rc != 0) {
-				ilog(LOG_ERROR,"Socket connect failed. fd: %i, Reason: %s\n",graphite_sock.fd, strerror(rc));
+			if (rc < 0)
+				ilog(LOG_ERROR,"getsockopt failure.");
+			else if (rc > 0) {
+				ilog(LOG_ERROR,"Socket connect failed. fd: %i, Reason: %s\n",
+						graphite_sock.fd, strerror(rc));
 				close_socket(&graphite_sock);
 				connection_state = STATE_DISCONNECTED;
 				return;

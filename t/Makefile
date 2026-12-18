@@ -112,9 +112,13 @@ include ../lib/common.Makefile
 	daemon-tests-transform daemon-tests-http daemon-tests-heuristic daemon-tests-asymmetric \
 	daemon-tests-dtx-no-shift daemon-tests-rtcp daemon-tests-redis-subscribe daemon-tests-rtp-ext \
 	daemon-tests-bundle daemon-tests-dtls \
-	daemon-tests-recording
+	daemon-tests-recording daemon-tests-create \
+	daemon-tests-created-subscriptions \
+	daemon-tests-dtx-dtmf \
+	daemon-tests-create-srtp \
+	daemon-tests-ice-force-answer
 
-TESTS=		test-bitstr aes-crypt aead-aes-crypt test-const_str_hash.strhash
+TESTS=		test-bitstr test-str aes-crypt aead-aes-crypt test-const_str_hash.strhash
 ifeq ($(with_transcoding),yes)
 TESTS+=		test-transcode test-dtmf-detect test-payload-tracker test-resample test-stats test-mix-buffer
 ifeq ($(RTPENGINE_EXTENDED_TESTS),1)
@@ -161,7 +165,11 @@ daemon-tests: daemon-tests-main daemon-tests-jb daemon-tests-pubsub daemon-tests
 	daemon-tests-transcode-config daemon-tests-codec-prefs daemon-tests-http daemon-tests-heuristic \
 	daemon-tests-asymmetric daemon-tests-rtcp daemon-tests-redis-subscribe daemon-tests-rtp-ext \
 	daemon-tests-bundle daemon-tests-dtls \
-	daemon-tests-recording
+	daemon-tests-recording daemon-tests-create \
+	daemon-tests-created-subscriptions \
+	daemon-tests-dtx-dtmf \
+	daemon-tests-create-srtp \
+	daemon-tests-ice-force-answer
 
 daemon-test-deps:	tests-preload.so
 	$(MAKE) -C ../daemon
@@ -181,6 +189,9 @@ daemon-tests-asymmetric:	daemon-test-deps
 daemon-tests-dtx:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtx.pl
 
+daemon-tests-dtx-dtmf:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtx-dtmf.pl
+
 daemon-tests-dtx-no-shift:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtx-no-shift.pl
 
@@ -189,6 +200,15 @@ daemon-tests-dtx-cn:	daemon-test-deps
 
 daemon-tests-pubsub:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-pubsub.pl
+
+daemon-tests-create:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-create.pl
+
+daemon-tests-create-srtp:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-create-srtp.pl
+
+daemon-tests-created-subscriptions:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-created-subscriptions.pl
 
 daemon-tests-transform:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-transform.pl
@@ -299,10 +319,15 @@ daemon-tests-bundle:	daemon-test-deps
 daemon-tests-dtls:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-dtls.pl
 
+daemon-tests-ice-force-answer:	daemon-test-deps
+	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-ice-force-answer.pl
+
 daemon-tests-recording:	daemon-test-deps
 	./auto-test-helper "$@" perl -I../perl auto-daemon-tests-recording.pl
 
 test-bitstr:	test-bitstr.o
+
+test-str:	test-str.o
 
 test-mix-buffer:	test-mix-buffer.o $(COMMONOBJS) mix_buffer.o ssrc.o rtp.o crypto.o helpers.o \
 	mix_in_x64_avx2.o mix_in_x64_sse2.o mix_in_x64_avx512bw.o codeclib.strhash.o dtmflib.o \
@@ -368,10 +393,10 @@ PRELOAD_CFLAGS += -D_GNU_SOURCE -std=c11
 PRELOAD_LIBS += -ldl
 
 tests-preload.so:	tests-preload.c
-	$(CC) $(PRELOAD_CFLAGS) -o $@ -shared -fPIC $< $(PRELOAD_LIBS)
+	$(CC) $(PRELOAD_CFLAGS) ${CFLAGS_DEFAULT} ${CPPFLAGS_DEFAULT} -o $@ -shared -fPIC $(LDFLAGS_DEFAULT) $< $(PRELOAD_LIBS)
 
 time-fudge-preload.so:	time-fudge-preload.c
-	$(CC) $(PRELOAD_CFLAGS) -o $@ -shared -fPIC $< $(PRELOAD_LIBS)
+	$(CC) $(PRELOAD_CFLAGS) ${CFLAGS_DEFAULT} ${CPPFLAGS_DEFAULT} -o $@ -shared -fPIC $(LDFLAGS_DEFAULT) $< $(PRELOAD_LIBS)
 
 spandsp_send_fax_pcm.c:	../lib/spandsp_logging.h
 spandsp_send_fax_t38.c:	../lib/spandsp_logging.h

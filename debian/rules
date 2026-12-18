@@ -26,8 +26,8 @@ export deb_systemdsystemunitdir := $(shell pkg-config --variable=systemdsystemun
 
 execute_before_dh_auto_install-indep:
 	# markdown README (used by debian/clean cleanup; harmless if file isn't shipped)
-	markdown README.md | gzip -9 > debian/README.html.gz
-	gzip -9 < README.md > debian/README.md.gz
+	markdown README.md | gzip -9n > debian/README.html.gz
+	gzip -9n < README.md > debian/README.md.gz
 
 # DKMS package is named jambonz-rtpengine-dkms (not <source>-kernel-dkms
 # as upstream uses); pass an explicit -p so dh_dkms picks the right one.

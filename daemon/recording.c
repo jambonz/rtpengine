@@ -345,11 +345,13 @@ static void recording_update_flags(call_t *call, bool streams) {
 
 static void rec_setup_monologue(struct call_monologue *ml) {
 	recording_setup_monologue(ml);
+#ifdef WITH_TRANSCODING
 	if (ml->rec_player) {
 		bool ret = media_player_start(ml->rec_player);
 		if (!ret)
 			ilog(LOG_WARN, "Failed to start media player for recording announcement");
 	}
+#endif
 }
 
 // lock must be held
@@ -1045,16 +1047,17 @@ static void setup_stream_proc(struct packet_stream *stream) {
 
 	// If no slots have been specified or someone has tried to use slott 0 then we set the variables up so that the mix
 	// channels will be used in sequence as each SSRC is seen. (see mix.c for the algorithm)
-	if(call->media_rec_slots < 1 || media->media_rec_slot < 1) {
+	if(call->media_rec_slots < 1) {
 		media_rec_slot = 1;
 		media_rec_slots = 1;
 	} else {
-		media_rec_slot = media->media_rec_slot;
+		media_rec_slot = media->media_rec_slot < 1 ? 1 : media->media_rec_slot;
 		media_rec_slots = call->media_rec_slots;
 	}
 
-	if(media_rec_slot > media_rec_slots) {
-		ilog(LOG_ERR, "slot %i is greater than the total number of slots available %i, setting to slot %i", media->media_rec_slot, call->media_rec_slots, media_rec_slots);
+	if (media_rec_slot > media_rec_slots) {
+		ilog(LOG_ERR, "slot %i is greater than the total number of slots available %i, setting to slot %i",
+				media->media_rec_slot, call->media_rec_slots, media_rec_slots);
 		media_rec_slot = media_rec_slots;
 	}
 
@@ -1100,8 +1103,7 @@ static void setup_media_proc(struct call_media *media) {
 
 	append_meta_chunk_null(recording, "MEDIA %u PTIME %i", media->unique_id, media->ptime);
 
-	codecs_ht_iter iter;
-	t_hash_table_iter_init(&iter, media->codecs.codecs);
+	__auto_type iter = t_hash_table_iter(media->codecs.codecs);
 
 	rtp_payload_type *pt;
 	while (t_hash_table_iter_next(&iter, NULL, &pt)) {
@@ -1113,12 +1115,14 @@ static void setup_media_proc(struct call_media *media) {
 }
 
 
-
 static void dump_packet_proc(struct media_packet *mp, const str *s) {
 	struct packet_stream *stream = mp->stream;
 	if (stream->recording.proc.stream_idx == UNINIT_IDX)
 		return;
-	if (!CALL_ISSET(mp->call, RECORDING_ON))
+	if (!CALL_ISSET(mp->call, RECORDING_ON)
+			&& !CALL_ISSET(mp->call, REC_FORWARDING)
+			&& !(stream->media->monologue
+				&& ML_ISSET(stream->media->monologue, REC_FORWARDING)))
 		return;
 
 	struct rtpengine_command_packet *cmd;

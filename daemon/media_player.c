@@ -26,6 +26,7 @@
 #include "bufferpool.h"
 #include "uring.h"
 #include "arena.h"
+#include "audio_player.h"
 
 #define DEFAULT_AVIO_BUFSIZE 4096
 
@@ -242,7 +243,7 @@ void media_player_new(struct media_player **mpp, struct call_monologue *ml, stru
 	struct media_player *mp;
 
 	if (!(mp = *mpp)) {
-		//ilog(LOG_DEBUG, "creating media_player");
+		ilog(LOG_DEBUG, "creating media_player");
 
 		mp = *mpp = obj_alloc0(struct media_player, __media_player_free);
 
@@ -305,17 +306,17 @@ struct send_timer *send_timer_new(struct packet_stream *ps) {
 }
 
 // call is locked in R
-// ssrc_out is locked
 // st->sink is locked
+// ssrc_out is NOT locked: rtcp_send_report() locks other SSRC entries (the
+// receiver report sources and the SR bookkeeping on the far media) and the
+// transcoder locks ingress before egress (__ssrc_lock_both), so holding the
+// egress lock across this call inverts the order and deadlocks against it.
 static void send_timer_rtcp(struct send_timer *st, struct ssrc_entry_call *ssrc_out) {
 	struct call_media *media = st->sink ? st->sink->media : NULL;
 	if (!media)
 		return;
 
 	rtcp_send_report(media, ssrc_out, st->sink);
-
-	ssrc_out->next_rtcp = rtpe_now;
-	ssrc_out->next_rtcp += 5000000 + (ssl_random() % 2000000);
 }
 
 struct async_send_req {
@@ -419,10 +420,17 @@ static void __send_timer_rtcp(struct send_timer *st, struct ssrc_entry_call *ssr
 	if (!ssrc_out->next_rtcp)
 		return;
 
-	LOCK(&ssrc_out->h.lock);
-	int64_t diff = ssrc_out->next_rtcp - rtpe_now;
-	if (diff < 0)
-		send_timer_rtcp(st, ssrc_out);
+	{
+		LOCK(&ssrc_out->h.lock);
+		int64_t diff = ssrc_out->next_rtcp - rtpe_now;
+		if (diff >= 0)
+			return;
+		// claim the slot before dropping the lock so that another send
+		// timer sharing this SSRC does not send a second report
+		ssrc_out->next_rtcp = rtpe_now;
+		ssrc_out->next_rtcp += 5000000 + (ssl_random() % 2000000);
+	}
+	send_timer_rtcp(st, ssrc_out);
 }
 
 static void send_timer_send_lock(struct send_timer *st, struct codec_packet *cp) {
@@ -668,7 +676,9 @@ static void media_player_kernel_player_start(struct media_player *mp) {
 	media_player_kernel_player_start_now(mp);
 }
 
-static void media_player_cached_reader_start(struct media_player *mp, str_case_value_ht codec_set) {
+static void media_player_cached_reader_start(struct media_player *mp, str_case_value_ht codec_set,
+		const struct rtp_payload_type *pt)
+{
 	struct media_player_cache_entry *entry = mp->cache_entry;
 	const rtp_payload_type *dst_pt = &entry->coder.handler->dest_pt;
 
@@ -681,7 +691,7 @@ static void media_player_cached_reader_start(struct media_player *mp, str_case_v
 
 	// create dummy codec handler and start timer
 
-	mp->coder.handler = codec_handler_make_dummy(&entry->coder.handler->dest_pt, mp->media, codec_set);
+	mp->coder.handler = codec_handler_make_dummy(pt, mp->media, codec_set);
 
 	mp->run_func = media_player_read_decoded_packet;
 	mp->next_run = rtpe_now;
@@ -718,6 +728,9 @@ static bool media_player_cache_get_entry(struct media_player *mp,
 		return false;
 	if (!dst_pt)
 		return false;
+	// cached packets would go out past the audio player: decode into it instead
+	if (audio_player_is_active(mp->media))
+		return false;
 
 	obj_release(mp->cache_entry);
 
@@ -730,9 +743,13 @@ static bool media_player_cache_get_entry(struct media_player *mp,
 		= t_hash_table_lookup(media_player_cache, &lookup);
 
 	if (entry) {
-		obj_hold(entry); // ref in mp->cache_entry
-		media_player_cached_reader_start(mp, codec_set);
-		return true;
+		if (entry->coder.handler) {
+			obj_hold(entry); // ref in mp->cache_entry
+			media_player_cached_reader_start(mp, codec_set, dst_pt);
+			return true;
+		}
+		// cache entry exists but failed to initialised. we can try again.
+		t_hash_table_remove(media_player_cache, &lookup);
 	}
 
 	// initialise object
@@ -829,8 +846,7 @@ static void media_player_cache_entry_decoder_thread(struct media_player_cache_en
 	entry->finished = true;
 	cond_broadcast(&entry->cond);
 
-	media_player_ht_iter iter;
-	t_hash_table_iter_init(&iter, entry->wait_queue);
+	__auto_type iter = t_hash_table_iter(entry->wait_queue);
 	struct media_player *mp;
 	while (t_hash_table_iter_next(&iter, &mp, NULL)) {
 		if (mp->media)
@@ -923,7 +939,7 @@ static bool media_player_cache_entry_init(struct media_player *mp, const rtp_pay
 	// use low priority (10 nice)
 	thread_create_detach_prio(media_player_cache_entry_decoder_thread, obj_get(entry), NULL, 10, "mp decoder");
 
-	media_player_cached_reader_start(mp, codec_set);
+	media_player_cached_reader_start(mp, codec_set, dst_pt);
 
 	return true;
 }
@@ -1244,6 +1260,7 @@ static bool media_player_play_start(struct media_player *mp, const rtp_payload_t
 	if (media_player_cache_entry_init(mp, dst_pt, codec_set))
 		return true;
 
+	mp->run_func = media_player_read_packet; // an earlier playback may have read from the cache
 	mp->next_run = rtpe_now;
 	// give ourselves a bit of a head start with decoding
 	mp->next_run -= 50000;
@@ -1525,13 +1542,12 @@ static bool media_player_add_file(struct media_player *mp, media_player_opts_t o
 	int ret = __media_player_add_file(mp, opts, NULL);
 	return ret == 0;
 }
-#endif
 
 /**
  * When to_ml is given, check MoH capabilities of it,
  * because then an offerer wants to use them instead of its own (from_ml).
  */
-bool call_ml_wants_moh(struct call_monologue *from_ml, struct call_monologue *to_ml,
+static bool call_ml_wants_moh(struct call_monologue *from_ml, struct call_monologue *to_ml,
 		enum ng_opmode opmode)
 {
 	struct call_monologue *ml = to_ml ? : from_ml;
@@ -1544,17 +1560,16 @@ bool call_ml_wants_moh(struct call_monologue *from_ml, struct call_monologue *to
 	return false;
 }
 
-bool call_ml_stops_moh(struct call_monologue *from_ml, struct call_monologue *to_ml,
+static bool call_ml_stops_moh(struct call_monologue *from_ml, struct call_monologue *to_ml,
 		enum ng_opmode opmode)
 {
-#ifdef WITH_TRANSCODING
 	if (opmode == OP_OFFER && !call_ml_sendonly_inactive(from_ml) && (to_ml->player && to_ml->player->opts.moh))
 	{
 		return true;
 	}
-#endif
 	return false;
 }
+
 
 /**
  * MOH_ZEROCONN: check if originator wants to advertise zero address during moh.
@@ -1565,8 +1580,7 @@ bool call_ml_stops_moh(struct call_monologue *from_ml, struct call_monologue *to
  *  Sets the sendrecv state for the first found subscription media with a sendonly state
  *  and audio type.
  */
-void call_ml_moh_handle_flags(struct call_monologue *from_ml, struct call_monologue *to_ml) {
-#ifdef WITH_TRANSCODING
+static void call_ml_moh_handle_flags(struct call_monologue *from_ml, struct call_monologue *to_ml) {
 
 	/* if from_ml not given, then it's a reflected MoH, use capabilities of to_ml */
 	struct call_monologue *moh_ml = from_ml ? : to_ml;
@@ -1603,7 +1617,7 @@ check_next:
 			bf_set(&media->media_flags, MEDIA_FLAG_FAKE_SENDRECV);
 
 			if (media->media_subscriptions.head) {
-				__auto_type sub = media->media_subscriptions.head->data;
+				__auto_type sub = media->media_subscriptions.head;
 				__auto_type sub_m = sub->media;
 				/* mark real state of originators media (no flag set - inactive, real_sendonly - sendonly) */
 				if (MEDIA_ISSET(sub_m, RECV))
@@ -1611,8 +1625,9 @@ check_next:
 			}
 		}
 	}
-#endif
 }
+#endif
+
 
 const char * call_check_moh(struct call_monologue *from_ml, struct call_monologue *to_ml,
 	sdp_ng_flags *flags)
@@ -1663,24 +1678,30 @@ const char * call_check_moh(struct call_monologue *from_ml, struct call_monologu
 		call_stop_media_for_ml(to_ml);
 		ilog(LOG_DEBUG, "Music on hold stopped with coming SDP offer.");
 	}
-	return NULL;
-#else
-	return NULL;
 #endif
+	return NULL;
 }
 
-const char * call_play_media_for_ml(struct call_monologue *ml,
+const char *call_play_media_for_ml(struct call_monologue *ml,
 		media_player_opts_t opts, sdp_ng_flags *flags)
 {
 #ifdef WITH_TRANSCODING
 	/* if mixing is enabled, codec handlers of all sources must be updated */
-	codec_update_all_source_handlers(ml, flags, true);
+	codec_update_all_source_handlers(ml, .flags = flags, .clear_delay_buffer = true);
 
 	/* this starts the audio player if needed */
 	update_init_monologue_subscribers(ml, OP_PLAY_MEDIA);
-	/* media_player_new() now knows that audio player is in use
-	 * TODO: player options can have changed if already exists */
-	media_player_new(&ml->player, ml, NULL, &opts);
+
+	if (ml->player && ml->player->opts.moh) {
+		ilog(LOG_DEBUG, "There is already ongoing media playback for MoH. Ignore new one.");
+		/* pretend that everything is good */
+		return NULL;
+	}
+	else {
+		/* media_player_new() now knows that audio player is in use
+		* TODO: player options can have changed if already exists */
+		media_player_new(&ml->player, ml, NULL, &opts);
+	}
 
 	if (opts.file.len) {
 		if (!media_player_play_file(ml->player, opts))
@@ -1707,7 +1728,7 @@ long long call_stop_media_for_ml(struct call_monologue *ml)
 #ifdef WITH_TRANSCODING
 	long long ret = media_player_stop(ml->player);
 	/* restore to non-mixing if needed */
-	codec_update_all_source_handlers(ml, NULL, false);
+	codec_update_all_source_handlers(ml);
 	update_init_monologue_subscribers(ml, OP_STOP_MEDIA);
 	/* mark MoH as already not used (it can be unset now) */
 	ml->player->opts.moh = 0;
@@ -2053,7 +2074,7 @@ static void media_player_run(void *ptr) {
 		if (mp->opts.block_egress)
 			MEDIA_CLEAR(mp->media, BLOCK_EGRESS);
 
-		codec_update_all_source_handlers(mp->media->monologue, NULL, false);
+		codec_update_all_source_handlers(mp->media->monologue);
 		update_init_monologue_subscribers(mp->media->monologue, OP_PLAY_MEDIA);
 
 		rwlock_unlock_w(&call->master_lock);
@@ -2118,8 +2139,7 @@ static void __media_player_cache_entry_free(struct media_player_cache_entry *e) 
 	mutex_destroy(&e->lock);
 	g_free(e->info_str);
 	if (t_hash_table_is_set(e->wait_queue)) {
-		media_player_ht_iter iter;
-		t_hash_table_iter_init(&iter, e->wait_queue);
+		__auto_type iter = t_hash_table_iter(e->wait_queue);
 		struct media_player *mp;
 		while (t_hash_table_iter_next(&iter, &mp, NULL))
 			obj_put(&mp->tt_obj);
@@ -2276,8 +2296,9 @@ bool media_player_add_cached_file(str *name) {
 	LOCK(&media_player_media_files_lock);
 	__auto_type foold = t_hash_table_lookup(media_player_media_files, name);
 	if (foold) {
+		str *key = foold->str_link->data;
 		fonew->str_link = foold->str_link;
-		t_hash_table_replace(media_player_media_files, name, fonew);
+		t_hash_table_replace(media_player_media_files, key, fonew);
 		obj_put(foold);
 	}
 	else
@@ -2750,9 +2771,8 @@ charp_q media_player_list_player_cache(void) {
 #ifdef WITH_TRANSCODING
 	if (!t_hash_table_is_set(media_player_cache))
 		return ret;
-	media_player_cache_ht_iter iter;
 	LOCK(&media_player_cache_lock);
-	t_hash_table_iter_init(&iter, media_player_cache);
+	__auto_type iter = t_hash_table_iter(media_player_cache);
 	struct media_player_cache_entry *entry;
 	while (t_hash_table_iter_next(&iter, NULL, &entry))
 		t_queue_push_tail(&ret, g_strdup_printf("%s for PT " STR_FORMAT, entry->info_str,
@@ -2779,10 +2799,9 @@ unsigned int media_player_evict_player_caches(void) {
 
 	// grab references from hash table
 	media_player_cache_entry_q q = TYPED_GQUEUE_INIT;
-	media_player_cache_ht_iter iter;
 	{
 		LOCK(&media_player_cache_lock);
-		t_hash_table_iter_init(&iter, media_player_cache);
+		__auto_type iter = t_hash_table_iter(media_player_cache);
 		struct media_player_cache_entry *entry;
 		while (t_hash_table_iter_next(&iter, NULL, &entry))
 			t_queue_push_tail(&q, obj_get(entry));
