@@ -3,8 +3,12 @@ jambonz-rtpengine (26.0.1.32-jambonz1) bookworm; urgency=medium
   * Rebase the jambonz packaging onto upstream mr26.0.1.32.
   * Drop the three kernel-module patches carried on 14.1.1.8; all are
     included upstream in this release.
+  * jambonz-rtpengine-dkms postinst: restart the daemon only once
+    jambonz-rtpengine is configured, so a fresh install no longer starts
+    it before its config file is in place.
+  * ci: non-tag builds get a <changelog version>~git<sha> version.
 
- -- jambonz <support@jambonz.org>  Thu, 17 Dec 2026 12:00:00 +0000
+ -- jambonz <support@jambonz.org>  Fri, 18 Dec 2026 12:00:00 +0000
 
 jambonz-rtpengine (14.1.1.8-jambonz9) bookworm; urgency=medium
 
