@@ -1194,14 +1194,17 @@ int websocket_init(void) {
 				.protocols = websocket_protocols,
 				.keepalive_timeout = rtpe_config.http_keepalive_timeout,
 #if LWS_LIBRARY_VERSION_MAJOR >= 3 || (LWS_LIBRARY_VERSION_MAJOR == 2 && LWS_LIBRARY_VERSION_MINOR >= 1)
-				.options = LWS_SERVER_OPTION_IPV6_V6ONLY_MODIFY
-					| LWS_SERVER_OPTION_IPV6_V6ONLY_VALUE,
 				.pt_serv_buf_size = wci.pt_serv_buf_size,
 #endif
 			};
 			vhost->vhost_name = vhost->iface;
 			if (ep->address.family->af == AF_INET)
 				vhost->options |= LWS_SERVER_OPTION_DISABLE_IPV6;
+#if LWS_LIBRARY_VERSION_MAJOR >= 3 || (LWS_LIBRARY_VERSION_MAJOR == 2 && LWS_LIBRARY_VERSION_MINOR >= 1)
+			else if (eps[0].port && eps[1].port) // IPv4 has its own listener
+				vhost->options |= LWS_SERVER_OPTION_IPV6_V6ONLY_MODIFY
+					| LWS_SERVER_OPTION_IPV6_V6ONLY_VALUE;
+#endif
 			err = "LWS failed to create vhost";
 			if (!lws_create_vhost(websocket_context, vhost))
 				goto err;
@@ -1248,18 +1251,20 @@ int websocket_init(void) {
 				.keepalive_timeout = rtpe_config.http_keepalive_timeout,
 				.ssl_cert_filepath = rtpe_config.https_cert,
 				.ssl_private_key_filepath = rtpe_config.https_key ? : rtpe_config.https_cert,
-				.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT
+				.options = LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT,
 #if LWS_LIBRARY_VERSION_MAJOR >= 3 || (LWS_LIBRARY_VERSION_MAJOR == 2 && LWS_LIBRARY_VERSION_MINOR >= 1)
-					| LWS_SERVER_OPTION_IPV6_V6ONLY_MODIFY
-					| LWS_SERVER_OPTION_IPV6_V6ONLY_VALUE,
-				.pt_serv_buf_size = wci.pt_serv_buf_size
+				.pt_serv_buf_size = wci.pt_serv_buf_size,
 #endif
-					,
 				// XXX cipher list, key password
 			};
 			vhost->vhost_name = vhost->iface;
 			if (ep->address.family->af == AF_INET)
 				vhost->options |= LWS_SERVER_OPTION_DISABLE_IPV6;
+#if LWS_LIBRARY_VERSION_MAJOR >= 3 || (LWS_LIBRARY_VERSION_MAJOR == 2 && LWS_LIBRARY_VERSION_MINOR >= 1)
+			else if (eps[0].port && eps[1].port) // IPv4 has its own listener
+				vhost->options |= LWS_SERVER_OPTION_IPV6_V6ONLY_MODIFY
+					| LWS_SERVER_OPTION_IPV6_V6ONLY_VALUE;
+#endif
 			err = "LWS failed to create vhost";
 			if (!lws_create_vhost(websocket_context, vhost))
 				goto err;
