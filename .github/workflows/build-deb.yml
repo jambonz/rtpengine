@@ -2,9 +2,13 @@ name: Build Debian Package
 
 # Triggers:
 #   - workflow_dispatch (manual run from the Actions tab)
+#   - pull_request (build only, nothing is published)
 #   - push of a tag matching v*-jambonz* (our fork's release tags)
 on:
   workflow_dispatch:
+  pull_request:
+    paths-ignore:
+      - '**.md'
   push:
     tags:
       - 'v*-jambonz*'
@@ -12,36 +16,48 @@ on:
 # Serialize concurrent runs so simultaneous tag pushes don't race the
 # apt-repo dispatch / S3 upload.
 concurrency:
-  group: build-deb
+  # PRs get their own group so they never displace a queued release build.
+  group: ${{ github.event_name == 'pull_request' && format('build-deb-pr-{0}', github.event.number) || 'build-deb' }}
   cancel-in-progress: false
 
 jobs:
   build-deb:
     # Build natively per-arch on GitHub's hosted runners (rtpengine is a C
-    # build; cross-compiling is impractical). debian:bookworm is multi-arch,
+    # build; cross-compiling is impractical). The debian images are multi-arch,
     # so Docker pulls the runner-matching arch automatically.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: amd64
+          - distro: bookworm
+            arch: amd64
             runner: ubuntu-24.04
-          - arch: arm64
+          - distro: bookworm
+            arch: arm64
             runner: ubuntu-24.04-arm
+          - distro: trixie
+            arch: amd64
+            runner: ubuntu-24.04
+            suffix: +deb13
+          - distro: trixie
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            suffix: +deb13
     runs-on: ${{ matrix.runner }}
+    # On a tag, a trixie failure must not block the bookworm release.
+    continue-on-error: ${{ matrix.distro == 'trixie' && startsWith(github.ref, 'refs/tags/') }}
     permissions:
       id-token: write   # mint the OIDC token for AWS role assumption
       contents: read
-    # Build inside a Debian bookworm container so the produced .deb
-    # links against the libs customers run on bookworm (libssl3,
-    # libavcodec59, libwebsockets, etc.) — not noble's newer libs.
+    # Build inside the target Debian release so the .deb links against
+    # the libs that release ships, not the runner's.
     container:
-      image: debian:bookworm
+      image: debian:${{ matrix.distro }}
     timeout-minutes: 45
 
     steps:
       - name: Bootstrap container
-        # debian:bookworm is minimal — install the tools the rest of the
+        # The debian images are minimal — install the tools the rest of the
         # workflow needs (git for actions/checkout, curl for the dispatch,
         # awscli for S3 upload, gnupg for signed-by apt sources).
         run: |
@@ -74,7 +90,7 @@ jobs:
             VERSION="${BASE}~git$(git rev-parse --short HEAD)"
           fi
           # Debian package versions must start with a digit. Strip 'v'.
-          VERSION=${VERSION#v}
+          VERSION=${VERSION#v}${{ matrix.suffix }}
           echo "VERSION=${VERSION}" >> $GITHUB_OUTPUT
           echo "Building version: ${VERSION}"
 
@@ -164,7 +180,8 @@ jobs:
         # token and assumes a role whose trust policy admits only this
         # repository and whose permissions are scoped to this package's
         # prefix in the bucket. Requires `id-token: write` on the job.
-        if: startsWith(github.ref, 'refs/tags/')
+        # The apt repo has no trixie suite: a +deb13 deb there would reach bookworm hosts.
+        if: startsWith(github.ref, 'refs/tags/') && matrix.distro == 'bookworm'
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: arn:aws:iam::376029039784:role/jambonz-ci-rtpengine
@@ -173,7 +190,7 @@ jobs:
       - name: Upload to S3
         # Only publish artifacts for real release tags. workflow_dispatch runs
         # (used for build verification) must not push to the published bucket.
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') && matrix.distro == 'bookworm'
         env:
           AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
         run: |
@@ -186,7 +203,7 @@ jobs:
       - name: Upload deb as workflow artifact
         uses: actions/upload-artifact@v6
         with:
-          name: rtpengine-deb-${{ matrix.arch }}
+          name: rtpengine-deb-${{ matrix.distro }}-${{ matrix.arch }}
           path: |
             artifacts/*.deb
             artifacts/*.deb.sha256
@@ -205,6 +222,7 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           path: artifacts
+          pattern: rtpengine-deb-bookworm-*
           merge-multiple: true
 
       - name: Upload to GitHub Release
