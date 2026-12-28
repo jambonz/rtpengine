@@ -184,7 +184,7 @@ jobs:
           # Trim any trailing whitespace/newline from the bucket value
           # (GitHub secrets sometimes get saved with stray whitespace).
           BUCKET=$(printf '%s' "$AWS_S3_BUCKET" | tr -d '[:space:]')
-          aws s3 cp artifacts/ "s3://${BUCKET}/rtpengine/" \
+          aws s3 cp artifacts/ "s3://${BUCKET}/rtpengine/trixie/" \
               --recursive --include "*.deb" --include "*.sha256"
 
       - name: Upload deb as workflow artifact
