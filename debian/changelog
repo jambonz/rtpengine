@@ -1,4 +1,4 @@
-jambonz-rtpengine (26.0.1.32-jambonz1) bookworm; urgency=medium
+jambonz-rtpengine (26.0.1.32-jambonz1) trixie; urgency=medium
 
   * Rebase the jambonz packaging onto upstream mr26.0.1.32.
   * Drop the three kernel-module patches carried on 14.1.1.8; all are

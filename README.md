@@ -116,7 +116,7 @@ This is the jambonz fork of rtpengine. It differs from upstream only in package 
 sudo install -d /etc/apt/keyrings
 curl -fsSL https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/jambonz.gpg \
     | sudo gpg --dearmor -o /etc/apt/keyrings/jambonz.gpg
-echo "deb [signed-by=/etc/apt/keyrings/jambonz.gpg] https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/debian bookworm main" \
+echo "deb [signed-by=/etc/apt/keyrings/jambonz.gpg] https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/debian trixie main" \
     | sudo tee /etc/apt/sources.list.d/jambonz.list
 sudo apt-get update
 
@@ -149,7 +149,7 @@ git checkout v26.0.1.32-jambonz1  # replace with your tag
 VERSION=26.0.1.32-jambonz1
 
 # Build
-docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSION" debian:bookworm bash -c '
+docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSION" debian:trixie bash -c '
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential devscripts debhelper dh-sequence-dkms dkms systemd \
@@ -165,7 +165,7 @@ docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSI
     libspandsp-dev libssl-dev libswresample-dev libsystemd-dev \
     libtest2-suite-perl liburing-dev libwebsockets-dev libwww-perl \
     libxtables-dev pandoc pkgconf python3 python3-websockets zlib1g-dev
-  sed -i "0,/^jambonz-rtpengine (.*) bookworm/s//jambonz-rtpengine ($VERSION) bookworm/" debian/changelog
+  sed -i "0,/^jambonz-rtpengine (.*) trixie/s//jambonz-rtpengine ($VERSION) trixie/" debian/changelog
   dpkg-buildpackage -b -us -uc
   cp ../*.deb /src/
 '

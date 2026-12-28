@@ -53,7 +53,7 @@ jobs:
         # `rtpengine --version` matches the release — same approach as
         # build-deb.yml. No Dockerfile change needed; COPY . . picks this up.
         run: |
-          sed -i "0,/^jambonz-rtpengine (.*) bookworm/s//jambonz-rtpengine (${{ steps.version.outputs.VERSION }}) bookworm/" debian/changelog
+          sed -i "0,/^jambonz-rtpengine (.*) trixie/s//jambonz-rtpengine (${{ steps.version.outputs.VERSION }}) trixie/" debian/changelog
           head -3 debian/changelog
 
       - name: Log in to Docker Hub
