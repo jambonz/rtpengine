@@ -116,7 +116,7 @@ This is the jambonz fork of rtpengine. It differs from upstream only in package 
 sudo install -d /etc/apt/keyrings
 curl -fsSL https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/jambonz.gpg \
     | sudo gpg --dearmor -o /etc/apt/keyrings/jambonz.gpg
-echo "deb [signed-by=/etc/apt/keyrings/jambonz.gpg] https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/debian bookworm main" \
+echo "deb [signed-by=/etc/apt/keyrings/jambonz.gpg] https://jambonz-debian-packages.s3.us-east-2.amazonaws.com/debian trixie main" \
     | sudo tee /etc/apt/sources.list.d/jambonz.list
 sudo apt-get update
 
@@ -131,8 +131,8 @@ sudo apt-get install jambonz-rtpengine
 Push a tag matching `v*-jambonz*` to trigger builds for both amd64 and arm64:
 
 ```bash
-git tag v26.0.1.32-jambonz1
-git push origin v26.0.1.32-jambonz1
+git tag v26.0.1.32-jambonz2
+git push origin v26.0.1.32-jambonz2
 ```
 
 Or trigger manually from the Actions tab → "Build Debian Package" → "Run workflow".
@@ -143,13 +143,13 @@ If GitHub's arm64 runners aren't available, you can build locally on an M1/M2 Ma
 
 ```bash
 # Checkout the tag you want to build
-git checkout v26.0.1.32-jambonz1  # replace with your tag
+git checkout v26.0.1.32-jambonz2  # replace with your tag
 
 # Set the version (must match the tag, without the leading 'v')
-VERSION=26.0.1.32-jambonz1
+VERSION=26.0.1.32-jambonz2
 
 # Build
-docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSION" debian:bookworm bash -c '
+docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSION" debian:trixie bash -c '
   apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     build-essential devscripts debhelper dh-sequence-dkms dkms systemd \
@@ -165,13 +165,13 @@ docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSI
     libspandsp-dev libssl-dev libswresample-dev libsystemd-dev \
     libtest2-suite-perl liburing-dev libwebsockets-dev libwww-perl \
     libxtables-dev pandoc pkgconf python3 python3-websockets zlib1g-dev
-  sed -i "0,/^jambonz-rtpengine (.*) bookworm/s//jambonz-rtpengine ($VERSION) bookworm/" debian/changelog
+  sed -i "1s/ (.*) [a-z]*;/ ($VERSION) trixie;/" debian/changelog
   dpkg-buildpackage -b -us -uc
   cp ../*.deb /src/
 '
 
 # Upload to S3
-aws s3 cp jambonz-rtpengine_*_arm64.deb s3://jambonz-debian-packages/rtpengine/
+aws s3 cp jambonz-rtpengine_*_arm64.deb s3://jambonz-debian-packages/rtpengine/trixie/
 
 # Trigger apt repo refresh
 gh workflow run "Publish apt repository" --repo jambonz/apt-repo
