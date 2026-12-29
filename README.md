@@ -171,7 +171,7 @@ docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src -e VERSION="$VERSI
 '
 
 # Upload to S3
-aws s3 cp jambonz-rtpengine_*_arm64.deb s3://jambonz-debian-packages/rtpengine/
+aws s3 cp jambonz-rtpengine_*_arm64.deb s3://jambonz-debian-packages/rtpengine/trixie/
 
 # Trigger apt repo refresh
 gh workflow run "Publish apt repository" --repo jambonz/apt-repo
